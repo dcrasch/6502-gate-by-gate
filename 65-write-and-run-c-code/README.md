@@ -25,7 +25,8 @@ that our computer does not have. So:
   queue at `$8020`, see `sys.s`).
 - `line.s` keeps the Bresenham lines; only one line changed: here a row of
   the bitmap is 40 consecutive bytes, so the byte of the pixel x is `x / 8`,
-  not the C64's `x & ~7`.
+  not the C64's `x & ~7`. The table of where each row begins is worked out
+  by the assembler, as in chapter 17's `draw.s`.
 - `sys.s` is new: a keyboard reader in the style of chapter 21, with the
   four arrow keys that the monitor's layout leaves out, and a way back to
   the monitor.
@@ -67,7 +68,7 @@ INST/DEL do on a C64: after half a second, then twenty times a second.
 The program is built with cc65, the same toolchain that built the C64
 original, but against `-t none` instead of `-t c64`, and linked with
 `tessel.cfg` into the RAM at `$0300`. Nothing is kept in the file but the
-program's own bytes, and its place is `$0300` to about `$6385`; the rest up to
+program's own bytes, and its place is `$0300` to about `$5F74`; the rest up to
 `$7800` is free, and the C stack uses `$7800` to `$7FFF`.
 
 ## The screenshot

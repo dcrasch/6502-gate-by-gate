@@ -1,11 +1,14 @@
 ; Fast Bresenham line for our computer's bitmap (320x200), clipped per
 ; pixel. C interface: set lx0,ly0,lx1,ly1 (int) and lmode (0=or,1=clear,
 ; 2=xor), then call aline(). rowlo/rowhi hold the bitmap address of each
-; row. Unlike the C64, a row here is 40 consecutive bytes, so a byte is
-; x / 8, not x & ~7.
+; row: a table the assembler works out, as chapter 17's draw.s does for
+; its LINE_LOW and LINE_HIGH. Unlike the C64, a row here is 40 consecutive
+; bytes, so a byte is x / 8, not x & ~7.
 
-        .export _aline, _lx0, _ly0, _lx1, _ly1, _lmode, _rowlo, _rowhi
+        .export _aline, _lx0, _ly0, _lx1, _ly1, _lmode
         .importzp ptr1
+
+BITMAP  = $A000         ; the pixels
 
         .bss
 _lx0:   .res 2
@@ -19,10 +22,20 @@ err:    .res 2
 cnt:    .res 2
 sx:     .res 1
 sy:     .res 1
-_rowlo: .res 200
-_rowhi: .res 200
 
         .rodata
+; Where each of the 200 rows of pixels begins: BITMAP + 40 x its number.
+; The assembler works these out, not the processor: .repeat writes the line
+; between it and .endrepeat 200 times, with n = 0, 1, 2...
+rowlo:
+        .repeat 200, n
+        .byte <(BITMAP + 40 * n)
+        .endrepeat
+rowhi:
+        .repeat 200, n
+        .byte >(BITMAP + 40 * n)
+        .endrepeat
+
 bitmask: .byte $80,$40,$20,$10,$08,$04,$02,$01
 invmask: .byte $7f,$bf,$df,$ef,$f7,$fb,$fd,$fe
 opcodes: .byte $1d,$3d,$5d              ; ora abs,x / and abs,x / eor abs,x
@@ -207,9 +220,9 @@ pok:    lda     _lx0+1      ; x has nine bits: the ninth, 0 or 1, into the carry
         lsr     a
         lsr     a           ; x / 8: which byte of the row, 0 to 39
         clc
-        adc     _rowlo,y
+        adc     rowlo,y
         sta     ptr1
-        lda     _rowhi,y
+        lda     rowhi,y
         adc     #0
         sta     ptr1+1
         lda     _lx0

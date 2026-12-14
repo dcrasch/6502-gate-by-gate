@@ -154,13 +154,11 @@ static unsigned char corrp;        /* grabbed on the corresponding point */
 static int cu, cv;                 /* cursor in figure units             */
 
 /* ---- graphics ---- */
-static unsigned char *rowaddr[H];
 static unsigned char pmode;        /* 0 set, 1 clear, 2 xor              */
 
 /* line drawing in assembly (line.s) */
 extern int lx0, ly0, lx1, ly1;
 extern unsigned char lmode;
-extern unsigned char rowlo[H], rowhi[H];
 void aline(void);
 
 static void line(int x0, int y0, int x1, int y1)
@@ -182,13 +180,6 @@ static void clearbitmap(void)
 
 static void gfx_on(void)
 {
-    unsigned char y;
-    for (y = 0; y < H; ++y)
-    {
-        rowaddr[y] = BITMAP + (unsigned)y * 40;   /* linear: 40 bytes to a row */
-        rowlo[y] = (unsigned)rowaddr[y] & 0xFF;
-        rowhi[y] = (unsigned)rowaddr[y] >> 8;
-    }
     clearbitmap();
     memset(COLORS, (C_WHITE << 4) | C_BLUE, 1000);
 }
