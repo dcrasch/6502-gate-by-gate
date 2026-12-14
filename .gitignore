@@ -1,3 +1,7 @@
 .DS_Store
 build/
 __pycache__/
+23-running-the-basic-bill-gates-wrote/rom.hex
+65-write-and-run-c-code/line.o
+65-write-and-run-c-code/sys.o
+65-write-and-run-c-code/tessel.o

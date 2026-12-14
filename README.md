@@ -42,6 +42,19 @@ The code grows one chapter at a time. Each folder holds the code as it stands at
 
 From chapter 15 on, the processor knows all 151 opcodes of the 6502, and in chapter 16 it passes the functional test of Klaus Dormann. These 23 chapters are volume 1 of the series. Volume 2, where we write a BASIC of our own, comes next.
 
+## Appendix: without a board
+
+Two folders stand outside the chapters of the book. They need no FPGA board: a C compiler, SDL2 and `pkg-config` build the emulator, and it runs the ROM of chapter 23, which that chapter builds with cc65.
+
+| Folder | What it is | What you see at the end |
+|---|---|---|
+| [`64-emulate-the-6502`](64-emulate-the-6502/) | An emulator for the computer of chapter 23, in software | The ROM of chapter 23, with its monitor and Microsoft's BASIC, runs in a window on your computer |
+| [`65-write-and-run-c-code`](65-write-and-run-c-code/) | A program written in C for our computer | A tessellation editor, built with cc65, runs on the board or in the emulator |
+
+![The maze of chapter 23, drawn in the emulator's window](64-emulate-the-6502/maze.png)
+
+This is `make maze` in `64-emulate-the-6502`: the maze program of chapter 23, in the emulator's window.
+
 ## What you need
 
 - A Sipeed Tang Nano 20K and a USB-C cable. From chapter 5 on, an HDMI monitor and its cable.
