@@ -5,6 +5,13 @@
 "Tessellation for the Palm" (c) David Rasch 1998-2003, GPL v2 or later.
 This folder is that program, ported to our computer.
 
+![The editor in the emulator of chapter 64: the square, with two of its sides bent](editor.png)
+
+This is the editor, in the emulator of chapter 64: the square, with a vertex
+added to its left side and moved, and a second one, on its top side, still
+grabbed by the cursor. Each side moves with the side it corresponds to, so
+that the figure still tiles.
+
 The port is small because our display works like the C64's hires bitmap
 mode: a bitmap of 320 by 200 pixels at `$A000` and, for every cell of 8 by 8
 pixels, a byte of two colors at `$9C00` (ink in the high nibble, paper in the
@@ -62,3 +69,16 @@ original, but against `-t none` instead of `-t c64`, and linked with
 `tessel.cfg` into the RAM at `$0300`. Nothing is kept in the file but the
 program's own bytes, and its place is `$0300` to about `$6385`; the rest up to
 `$7800` is free, and the C stack uses `$7800` to `$7FFF`.
+
+## The screenshot
+
+The picture above was made without a screen, with the emulator's options for
+tests: `--type` presses the keys, each held down for `--hold` pictures.
+
+```
+SDL_VIDEODRIVER=dummy ../64-emulate-the-6502/emu --window --frames 900 \
+    --type 'jjjjjjjjjj lllii lllllliiiiiiii kkkjj' --hold 6 --shot editor.bmp \
+    --run build/tessel.bin ../23-running-the-basic-bill-gates-wrote/rom.hex
+```
+
+`editor.png` is that picture, 320 by 240, at twice its size.
