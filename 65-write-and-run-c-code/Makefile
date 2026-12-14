@@ -1,13 +1,13 @@
-# Chapter 25: Tessellation for our computer. The C64 program of ../t64,
+# Chapte 65: Tessellation for our computer. The C64 program of ../t64,
 # built against our machine's memory instead of the C64's. The program
 # draws straight into the bitmap at $A000 and the colors at $9C00; for
 # input it reads the keyboard through the queue at $8020, and on Q or
 # Escape it starts the monitor again. The circuit stays the one from
 # chapter 23: send program and run it from the monitor. Without a board,
-# chapter 24's emulator runs it in a window.
+# chapter 64's emulator runs it in a window.
 #
 #   make             make build/tessel.bin, the program for the RAM
-#   make run         run it in chapter 24's emulator (it builds the emulator
+#   make run         run it in chapter 64's emulator (it builds the emulator
 #                    and chapter 23's ROM if they are missing)
 #   make listing     show the listing of the C part (tessel.s)
 #   make map         show the linker map
@@ -26,8 +26,8 @@ CC65_DIR ?= /tmp/cc65
 CL65     := $(if $(wildcard $(CC65_DIR)/bin/cl65),$(CC65_DIR)/bin/cl65,cl65)
 CC65     := $(if $(wildcard $(CC65_DIR)/bin/cc65),$(CC65_DIR)/bin/cc65,cc65)
 
-# The emulator of chapter 24, and the ROM of chapter 23 that it runs.
-EMULATOR = ../24-emulate-the-6502
+# The emulator of chapter 64, and the ROM of chapter 23 that it runs.
+EMULATOR = ../64-emulate-the-6502
 COMPUTER = ../23-running-the-basic-bill-gates-wrote
 ROM      = $(COMPUTER)/rom.hex
 

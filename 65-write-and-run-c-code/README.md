@@ -1,6 +1,7 @@
-# Chapter 25: Tessellation for Gate by Gate
+# Chapter 65: Tessellation for Gate by Gate
 
-`../t64/` holds a C64 program, "Tessellation for the C64", a port of
+<https://github.com/dcrasch/tc64/> is the repository of a C64 program,
+"Tessellation for the C64", a port of
 "Tessellation for the Palm" (c) David Rasch 1998-2003, GPL v2 or later.
 This folder is that program, ported to our computer.
 
@@ -31,8 +32,8 @@ make            # build/tessel.bin, the program for the RAM
 make send-tessel
 ```
 
-Without a board, `make run` starts it in the emulator of chapter 24
-(`../24-emulate-the-6502`), in a window: it builds the emulator, and chapter
+Without a board, `make run` starts it in the emulator of chapter 64
+(`../64-emulate-the-6502`), in a window: it builds the emulator, and chapter
 23's ROM, if they are missing.
 
 `make send-tessel` sends the program over the serial link, then runs it from

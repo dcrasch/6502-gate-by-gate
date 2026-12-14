@@ -1,4 +1,4 @@
-# Chapter 24: a software emulator for the computer of chapter 23. It runs
+# Chapter 64: a software emulator for the computer of chapter 23. It runs
 # chapter 23's ROM, which is built there if it is missing.
 #   make          build ./emu
 #   make run      run the ROM in the terminal: D000R starts the BASIC
