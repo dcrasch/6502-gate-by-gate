@@ -1,4 +1,4 @@
-// Chapter 24, test bench for board.v: what goes onto the board, pins and all.
+// Chapter 66, test bench for board.v: what goes onto the board, pins and all.
 // The PLL, the serializers and the pairs of pins are parts of the chip that
 // the simulator does not know. The test bench gives it four stand-ins, at the
 // end of this file, as in chapters 17 to 20. The rest is board.v as it is:
@@ -159,7 +159,7 @@ module board_tb;
     initial begin
         put_text("Our Own 6502, Gate by Gate");
         put_crlf;
-        put_text("Chapter 24: Reading the SD Card");
+        put_text("Chapter 66: Reading the SD Card");
         put_crlf;
         put_crlf;
         put_text("First sector: ");

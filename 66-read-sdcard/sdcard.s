@@ -1,4 +1,4 @@
-; Chapter 24: the program of the board reads the SD card. The card holds its
+; Chapter 66: the program of the board reads the SD card. The card holds its
 ; data in sectors of 512 bytes; this program reads the first sector of the
 ; card, and writes the first ten of its bytes on the screen, each as two
 ; hexadecimal digits. On a card that has been prepared with a known pattern
@@ -146,7 +146,7 @@ nmi:    rti
         .segment "RODATA"
 
 TEXT:   .byte "Our Own 6502, Gate by Gate", 13, 10
-        .byte "Chapter 24: Reading the SD Card", 13, 10
+        .byte "Chapter 66: Reading the SD Card", 13, 10
         .byte 13, 10
         .byte "First sector: ", 0
 NO_CARD:

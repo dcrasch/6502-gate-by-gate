@@ -1,4 +1,4 @@
-// Chapter 24, for the test benches: a model of an SD card. It answers the
+// Chapter 66, for the test benches: a model of an SD card. It answers the
 // commands that bring a card up (CMD0, CMD8, CMD55, ACMD41, CMD2, CMD3, CMD7,
 // CMD16) and CMD17, the reading of one sector, whose 512 bytes it sends back.
 // Its first sector holds 0, 1, 2 ... 255, 0, 1 ..., so that a reader can check

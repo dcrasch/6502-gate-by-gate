@@ -1,4 +1,4 @@
-// Chapter 24, on the board: the machine from chapter 23, with an SD card
+// Chapter 66, on the board: the machine from chapter 23, with an SD card
 // reader. The board has a socket for a microSD card, wired to pins 80 to 85;
 // the reader talks to it on three of them, and holds the other three at 1.
 //
@@ -17,7 +17,7 @@ module top (
     input  wire       uart_rx,      // chapter 19: the serial link, from the Mac...
     output wire       uart_tx,      // ...and to the Mac
     input  wire       keyboard_rx,  // chapter 21: from the keyboard's module
-    // Chapter 24: the microSD socket.
+    // Chapter 66: the microSD socket.
     output wire       sd_clk,
     inout  wire       sd_cmd,
     input  wire       sd_dat0,

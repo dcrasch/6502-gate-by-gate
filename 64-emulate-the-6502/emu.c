@@ -1,4 +1,4 @@
-/* Chapter 24: an emulator for the computer of chapter 23, in software: not
+/* Chapter 64: an emulator for the computer of chapter 23, in software: not
 ** our gates, but the same memory map, so the same rom.hex runs. The 6502 itself is the
 ** core of sim65, from cc65, unchanged, in sim65/ (see sim65/LICENSE). This
 ** file gives it the memory and the serial link, which is your terminal.

@@ -1,10 +1,10 @@
-# Chapter 24: Reading the SD Card
+# Chapter 66: Reading the SD Card
 
 This folder adds an SD card to the computer of chapter 23. The board has a socket for a microSD card, wired to six pins of the chip; a reader in the circuit brings the card up and reads it a sector at a time, and the program of the board, `sdcard.s`, reads the first sector of the card and writes its first ten bytes on the screen:
 
 ```
 Our Own 6502, Gate by Gate
-Chapter 24: Reading the SD Card
+Chapter 66: Reading the SD Card
 
 First sector: 00 01 02 03 04 05 06 07 08 09
 ```

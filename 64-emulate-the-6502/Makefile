@@ -6,7 +6,7 @@
 #   make basic    Microsoft's BASIC, in the window: D000R and its two questions are typed for you
 #   make maze     chapter 23's maze.s, in the window (F12 is S2: no more waiting between the cells)
 #   make clean    remove ./emu
-# To run a program for the RAM in the window, as chapter 25 does:
+# To run a program for the RAM in the window, as chapter 65 does:
 #   ./emu --window --run program.bin $(ROM)
 COMPUTER = ../23-running-the-basic-bill-gates-wrote
 ROM      = $(COMPUTER)/rom.hex

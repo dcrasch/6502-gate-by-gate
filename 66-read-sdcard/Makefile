@@ -1,4 +1,4 @@
-# Chapter 24: reading the SD card. The circuit is the one from chapter 23, with
+# Chapter 66: reading the SD card. The circuit is the one from chapter 23, with
 # its keyboard and its monitor's console, and three addresses more: $8030 to
 # $8032, where the SD card reader of sdcard.v sits. The program of the board,
 # sdcard.s, reads the first sector of the card and writes its first ten bytes on
@@ -26,7 +26,7 @@ PICTURE = raster.v display.v palette.v
 # ALU include this file: it is not given to the tools as a file of its own.
 NAMES   = alu_operations.vh
 
-# Chapter 24: the SD card reader. sd_reader.sv and sdcmd_ctrl.sv are
+# Chapter 66: the SD card reader. sd_reader.sv and sdcmd_ctrl.sv are
 # SystemVerilog, from the SD card project of WangXuan95 (see the README), and
 # keep their names; sdcard.v is ours. sdcard_model.v is a card for the test
 # benches only: it is never given to the tools that build the circuit.

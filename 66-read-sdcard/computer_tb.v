@@ -1,4 +1,4 @@
-// Chapter 24, test bench for the whole computer, with sdcard.s in the ROM, a
+// Chapter 66, test bench for the whole computer, with sdcard.s in the ROM, a
 // model of an SD card on the card's pins (sdcard_model.v), and the Mac of
 // chapter 19 listening on the serial link. Nobody types on the keyboard here.
 //
@@ -225,7 +225,7 @@ module computer_tb;
         put_text("Our Own 6502, Gate by Gate");
         text[length] = 13; length = length + 1;
         text[length] = 10; length = length + 1;
-        put_text("Chapter 24: Reading the SD Card");
+        put_text("Chapter 66: Reading the SD Card");
         text[length] = 13; length = length + 1;
         text[length] = 10; length = length + 1;
         text[length] = 13; length = length + 1;

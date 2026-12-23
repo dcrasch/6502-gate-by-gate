@@ -1,4 +1,4 @@
-// Chapter 24, test bench for the whole picture: the computer, the raster and
+// Chapter 66, test bench for the whole picture: the computer, the raster and
 // the display, wired as in board.v, on one clock, with sdcard.s in the ROM and
 // a model of an SD card on the card's pins (sdcard_model.v). The Mac listens
 // on the serial link, only to know when the program has finished writing: at

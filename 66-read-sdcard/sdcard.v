@@ -1,4 +1,4 @@
-// Chapter 24: the SD card, as a device on the bus, like the keyboard of
+// Chapter 66: the SD card, as a device on the bus, like the keyboard of
 // chapter 21 or the serial link of chapter 19. The board has a socket for a
 // microSD card, wired to six pins of the chip; the reader below talks to it,
 // a sector at a time, and this file gives the processor three addresses:

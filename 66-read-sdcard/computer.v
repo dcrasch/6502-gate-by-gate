@@ -1,4 +1,4 @@
-// Chapter 24: the computer from chapter 23, with an SD card reader. The board
+// Chapter 66: the computer from chapter 23, with an SD card reader. The board
 // has a socket for a microSD card, and the reader below talks to it; this file
 // gives the processor three more addresses, $8030 to $8032, and passes the
 // card's pins through. The rest is chapter 23's.
@@ -60,7 +60,7 @@ module computer #(
     output wire        tx,          // to the Mac
     // Chapter 21: the wire from the keyboard's module.
     input  wire        keyboard,    // 1 when nothing comes
-    // Chapter 24: the six wires of the SD card socket.
+    // Chapter 66: the six wires of the SD card socket.
     output wire        sd_clk,
     inout  wire        sd_cmd,
     input  wire        sd_dat0,
@@ -102,7 +102,7 @@ module computer #(
     assign status_selected = (address == 16'h8011);
     assign keyboard_selected = (address == 16'h8020);
     assign queue_selected    = (address == 16'h8021);
-    assign sd_data_selected   = (address == 16'h8030);       // chapter 24
+    assign sd_data_selected   = (address == 16'h8030);       // chapter 66
     assign sd_status_selected = (address == 16'h8031);
     assign sd_start_selected  = (address == 16'h8032);
 
@@ -222,7 +222,7 @@ module computer #(
         .ready (queued)
     );
 
-    // Chapter 24: the SD card. The reader brings the card up on its own as
+    // Chapter 66: the SD card. The reader brings the card up on its own as
     // soon as the reset lets go, and waits, holding the first sector of the
     // card in a buffer of its own. Reading $8030 takes the next byte of that
     // buffer; writing $8032 asks for the sector again. The three ports act at

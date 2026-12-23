@@ -1,4 +1,4 @@
-// Chapter 24, test bench for the SD card: sdcard.v and its model of a card.
+// Chapter 66, test bench for the SD card: sdcard.v and its model of a card.
 // It starts the reading of sector 0, waits for the card to come up and for the
 // sector to arrive, and then reads all 512 bytes and checks them: the model's
 // first sector holds 0, 1, 2 ... 255, 0, 1 ...
