@@ -7,6 +7,9 @@
 #                                                   what the computer says, until
 #                                                   you press Ctrl-C
 #   python3 tools/send.py build/maze.bin --show     only show the lines it would send
+#   python3 tools/send.py build/tessel.bin --type 'jjjjj l'   run it, then press
+#                                                   those keys, as --type does in
+#                                                   the emulator of chapter 64
 #
 # maze.bin holds the bytes of a program for the RAM, as the linker writes them
 # with ram.cfg: they go from $0300 on. The tool turns them into lines that the
@@ -20,6 +23,12 @@
 # waits for the prompt before it sends the next line. If a line comes back
 # different, or the monitor answers anything but its prompt, it stops before
 # the last line: the program is never run.
+#
+# With --type, once the program runs, the tool sends it those keys, one at a
+# time, and waits for each to come back: a program that reads the serial link
+# echoes every character it takes, as the monitor does (see sys.s). The
+# computer keeps only one byte while it is busy, so waiting for the echo is
+# what keeps a key from being lost. '<' and '>' are the left and right arrows.
 #
 # Plain Python, nothing to install. It uses termios, which Python has on macOS
 # and on Linux, not on Windows. On a Mac the board's serial port is the last
@@ -103,6 +112,9 @@ def main():
     parser.add_argument("--show", action="store_true", help="only print the lines, send nothing")
     parser.add_argument("--port", help="the serial port, if not the last /dev/cu.usbserial-* or /dev/ttyUSB*")
     parser.add_argument("--listen", type=float, help="listen for this many seconds, instead of until Ctrl-C")
+    parser.add_argument("--type", metavar="KEYS", dest="keys",
+                        help="after the program runs, type these keys, one at a time, "
+                             "each waiting for its echo (the program reads the serial link)")
     args = parser.parse_args()
 
     program = open(args.program, "rb").read()
@@ -149,6 +161,22 @@ def main():
 
     print("%d bytes sent in %d lines, in %.2f s; the program runs from $%04X."
           % (len(program), len(lines) - 1, time.monotonic() - started, ADDRESS))
+
+    # --type: the keys, one at a time, each waiting for its echo to come back.
+    # A program that reads the serial link echoes every character it takes, as
+    # the monitor does, so the echo says that the key was read: the computer
+    # keeps only one byte while it is busy.
+    if args.keys:
+        for key in args.keys:
+            sent = key.encode("latin-1")
+            os.write(fd, sent)
+            heard, after = after, b""
+            end = time.monotonic() + 1.0
+            while heard != sent and time.monotonic() < end:
+                heard += read_some(fd, end - time.monotonic())
+            if heard != sent:
+                print("(%r did not come back: the key may have been lost)" % key)
+                break
 
     # Now the program runs. Whatever it sends us, we show.
     print("What the computer says (Ctrl-C to stop):")

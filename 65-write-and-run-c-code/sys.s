@@ -1,6 +1,8 @@
 ; sys.s: the small pieces of the machine that the tessel program needs on its
 ; own. It reads the keyboard through the CH9350's queue, as chapter 21's
-; keyboard.s does, and it starts the monitor again on request.
+; keyboard.s does, and the serial link as chapter 22's typing.s reads the Mac:
+; a character typed on the Mac is a key too. It starts the monitor again on
+; request.
 ;
 ;   getkey()   wait for a key to be pressed, and give its character in A.
 ;              A key that has no character (the modifiers, Caps Lock, F1...)
@@ -21,6 +23,13 @@
 ; 02 (the mouse) and 57 AB 80 (a state) are skipped. A key gives its
 ; character when it goes down.
 ;
+; A byte that arrives on the serial link is a key as well: its character is
+; the byte itself, and it is sent back (echoed) at once, so that whoever
+; typed it can tell that it was read. The computer keeps only one byte while
+; it is busy, so tools/send.py waits for each character to come back before
+; it sends the next. '<' and '>' give the left and right arrows, as --type
+; does in the emulator of chapter 64.
+;
 ; A key held down repeats as in chapter 22's typing.s: after half a second,
 ; then twenty times a second, until it comes up or another key goes down.
 ; Nothing in the computer counts time, so getkey counts the turns of its
@@ -33,10 +42,12 @@
 
 KEYBOARD = $8020        ; read: the first byte in the queue; reading takes it
 QUEUE    = $8021        ; bit 7 at 1: at least one byte waits
+SERIAL   = $8010        ; read: the byte the Mac sent; write: a byte to the Mac
+STATUS   = $8011        ; bit 7 at 1: a byte has arrived; bit 6 at 1: one is going out
 
-; The loop that waits in getkey takes 21 cycles a turn, and the processor
+; The loop that waits in getkey takes 27 cycles a turn, and the processor
 ; does 12,600,000 cycles a second.
-TURNS   = 12600000 / 21 ; 600,000 turns a second
+TURNS   = 12600000 / 27 ; 466,666 turns a second
 FIRST   = TURNS / 2     ; half a second before a key held down repeats
 AGAIN   = TURNS / 20    ; then twenty times a second
 
@@ -63,7 +74,9 @@ time:    .res 3         ; turns of the wait, counting up to zero
 _getkey:
         jsr poll
         bcs got         ; a new character, in A
-wait:   bit QUEUE
+wait:   bit STATUS
+        bmi _getkey     ; a byte from the Mac has arrived: read it
+        bit QUEUE
         bmi _getkey     ; a byte has arrived: read it and look again
         lda held
         beq wait        ; no key that repeats is held down: only wait
@@ -113,10 +126,36 @@ drained: rts
 _restart:
         jmp ($FFFC)
 
+; mac: a byte typed on the Mac, if one has arrived. Carry set: its character,
+; in A; the byte is sent back at once (echoed), and < and > give the left and
+; right arrows. Carry clear: nothing has arrived. X and Y are not touched.
+mac:    bit STATUS
+        bpl @none
+        lda SERIAL      ; take the byte: bit 7 of STATUS goes back to 0
+@busy:  bit STATUS
+        bvs @busy       ; the byte before is still going out
+        sta SERIAL      ; echo it, as the monitor does
+        cmp #'<'
+        beq @left
+        cmp #'>'
+        beq @right
+        sec
+        rts
+@left:  lda #KEY_LEFT
+        sec
+        rts
+@right: lda #KEY_RIGHT
+        sec
+        rts
+@none:  clc
+        rts
+
 ; poll: read the bytes that wait, and give back the next new character.
 ; Carry set: a newly pressed key with a character, in A. Carry clear: nothing
 ; yet. The place in the frame is kept in st, n, iscode and kpos.
-poll:
+poll:   jsr mac         ; a byte from the Mac, if one waits: a character
+        bcc loop
+        rts             ; carry set: a character from the Mac, in A
 loop:   bit QUEUE
         bmi @byte       ; a byte waits
         clc             ; none: nothing new

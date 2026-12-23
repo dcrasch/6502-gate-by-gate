@@ -29,7 +29,8 @@ that our computer does not have. So:
   by the assembler, as in chapter 17's `draw.s`.
 - `sys.s` is new: a keyboard reader in the style of chapter 21, with the
   four arrow keys that the monitor's layout leaves out, and a way back to
-  the monitor.
+  the monitor. It reads the serial link too, so keys typed on the Mac reach
+  the program, and echoes each one, so that the tool knows it was read.
 
 ## Run it
 
@@ -47,6 +48,12 @@ Without a board, `make run` starts it in the emulator of chapter 64
 `make send-tessel` sends the program over the serial link, then runs it from
 `$0300`, as chapter 20's monitor does for every RAM program. On the board,
 do the same by hand: load the bytes with `3...:` lines and `0300R`.
+
+The program reads the serial link as well as the keyboard (`sys.s`), so the
+Mac can press its keys: with `make send-tessel TYPE='jjjjj'`, the tool sends
+those keys to the program once it runs, one at a time, each waiting for its
+echo to come back. This is what `--type` does in the emulator's window, but
+over the wire; `<` and `>` are the left and right arrows.
 
 ## The keys
 
