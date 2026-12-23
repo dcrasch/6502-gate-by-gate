@@ -140,16 +140,24 @@
       # the Tang Nano over USB, and to put the toolchain on the system:
       #
       #   imports = [ ... inputs.6502-gate-by-gate.nixosModules.default ];
+      #
+      # The rule hands the board to the `dialout` group, so the user must
+      # be in that group too, in the same configuration:
+      #
+      #   users.users.<name>.extraGroups = [ "dialout" ];
       nixosModules.default =
         { pkgs, ... }:
         {
           environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.oss-cad-suite ];
 
           # The Tang Nano 20K (and 9K) present their onboard debugger as an
-          # FTDI FT2232, which openFPGALoader drives through libusb. Without
-          # this rule only root can open it.
+          # FTDI FT2232 (0403:6010): a usb device, two tty ports, and a
+          # hidraw node. openFPGALoader drives it through libusb. Give all
+          # three to the `dialout` group, and put the user in it; without
+          # that, only root can open the board.
           services.udev.extraRules = ''
-            SUBSYSTEM=="usb", ATTR{idVendor}=="0403", ATTR{idProduct}=="6010", MODE="0666"
+            # tang nano 20k
+            SUBSYSTEM=="usb|tty|hidraw", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6010", MODE="0660", GROUP="dialout"
           '';
         };
     };
