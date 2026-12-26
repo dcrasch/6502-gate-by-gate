@@ -14,6 +14,9 @@
 #   make test-mkfs       test tools/mkfs.py, the card image builder
 #   make test-lsfs       test tools/lsfs.py, the card image lister
 #   make test-tessel     load the 22,037-byte tessel.bin from chapter 65
+#   make test-basic      load and run the BASIC from the card (build chapter 23 first)
+#   make basic           link chapter 23's BASIC for the RAM at $0300
+#   make image           build the card with the BASIC and tessel.bin
 #   make board           build the circuit for the board
 #   make flash-board     send it to the board
 #   make keep-board      write it into the board's permanent memory instead
@@ -132,8 +135,41 @@ $(BUILD)/tessel.txt: Makefile
 test-tessel: $(BUILD)/tessel_tb.vvp $(BUILD)/tessel.hex $(BUILD)/tessel.txt $(BUILD)/rom.hex
 	cd $(BUILD) && vvp tessel_tb.vvp
 
+# Chapter 66: chapter 23's BASIC, linked for the RAM at $0300 (basic.cfg) so
+# that the card can hold it too. Its source is build/msbasic, which chapter
+# 23's make fetches; build chapter 23 first.
+MSBASIC = ../23-running-the-basic-bill-gates-wrote/build/msbasic
+
+$(BUILD)/basic.o: basic.s $(MSBASIC)/msbasic.s
+	mkdir -p $(BUILD)
+	ca65 -I $(MSBASIC) -l $(BUILD)/basic.lst -o $@ $<
+
+$(BUILD)/basic.bin: $(BUILD)/basic.o basic.cfg
+	ld65 -C basic.cfg -m $(BUILD)/basic.map -o $@ $(BUILD)/basic.o
+
+# The card with both programs: the BASIC and chapter 65's tessel.bin.
+FSFILES = $(BUILD)/basic.bin $(TESSEL)
+
+$(BUILD)/fs.img: $(FSFILES) tools/mkfs.py
+	python3 tools/mkfs.py $@ $(FSFILES)
+
+$(BUILD)/fs.hex: $(BUILD)/fs.img $(FSFILES) tools/mkfs.py
+	python3 tools/mkfs.py $(BUILD)/fs.img $(FSFILES) --hex $@
+
+# Two short names: make basic, the BASIC alone; make image, the card with it
+# and chapter 65's tessel.bin.
+basic: $(BUILD)/basic.bin
+image: $(BUILD)/fs.img
+
+$(BUILD)/basic.txt: Makefile
+	mkdir -p $(BUILD)
+	printf 'LOAD 0300 /basic.bin\n0300R\nA\n\n\nPRINT 2+2\n' > $@
+
+test-basic: $(BUILD)/basic_tb.vvp $(BUILD)/fs.hex $(BUILD)/basic.txt $(BUILD)/rom.hex
+	cd $(BUILD) && vvp basic_tb.vvp
+
 # The test benches that listen to a Mac need it, and the files it reads.
-$(BUILD)/computer_tb.vvp $(BUILD)/board_tb.vvp $(BUILD)/tessel_tb.vvp: mac.v
+$(BUILD)/computer_tb.vvp $(BUILD)/board_tb.vvp $(BUILD)/tessel_tb.vvp $(BUILD)/basic_tb.vvp: mac.v
 
 test-mkfs: tools/test_mkfs.py tools/mkfs.py
 	python3 tools/test_mkfs.py
@@ -205,5 +241,5 @@ keep-%: $(BUILD)/%.fs
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: test test-mkfs test-tessel board program listing clean
+.PHONY: test test-mkfs test-tessel test-basic basic image board program listing clean
 .PRECIOUS: $(BUILD)/%_tb.vvp $(BUILD)/%.json $(BUILD)/%_pnr.json $(BUILD)/%.o $(BUILD)/%.bin

@@ -158,6 +158,61 @@ beyond them, so the rest of the card may hold anything. To put several files on
 the card, list them all in one `mkfs.py` command; the root is built in that one
 step.
 
+## BASIC from the card
+
+Chapter 23's BASIC is linked at `$D000` and lives in the ROM, so its
+`basic.bin` cannot be loaded by `LOAD`, which writes only the RAM at
+`$0200`-`$7FFF`; this chapter's ROM holds the monitor alone. The folder builds
+a copy of the BASIC for the RAM at `$0300` instead, from the same
+mist64/msbasic sources: `basic.s` is chapter 23's file with one change, and
+`basic.cfg` links it at `$0300`. The change is the room the BASIC gives a
+program: it begins above the BASIC itself, at `$2500`, instead of at `$0300`.
+
+Build chapter 23 first (its make fetches the msbasic sources), then:
+
+```
+make basic
+make image
+```
+
+The second makes a card with both programs. `mkfs.py` prints:
+
+```
+basic.bin: 8491 bytes, header at $0008
+tessel.bin: 22037 bytes, header at $2140
+build/fs.img: 30720 bytes, 60 sectors
+```
+
+On the board:
+
+```
+*LOAD 0300 /basic.bin
+LOADED 212B
+*0300R
+
+MEMORY SIZE?
+TERMINAL WIDTH?
+
+ 23295 BYTES FREE
+
+COPYRIGHT 1977 BY MICROSOFT CO.
+
+OK
+PRINT 2+2
+ 4
+
+OK
+```
+
+`LOADED 212B` is 8,491 bytes, a little over a fifth of what `tessel.bin`
+takes. At `MEMORY SIZE?`, `A` makes the BASIC say who wrote it, as in chapter
+23, and a Return lets it find the RAM; a Return at `TERMINAL WIDTH?` keeps the
+40 columns of our screen. The RAM it finds runs from `$2500`, above its code,
+to `$8000`, where the LEDs are, so it reports 23,295 bytes free.
+
+`basic.bin` and `tessel.bin` both load at `$0300`, so only one of them is in
+the RAM at a time. S1 starts the monitor again.
+
 ## The pins
 
 The six pins of the built-in microSD socket are 80 to 85: `SD_DAT2`, `SD_DAT3`,
@@ -208,3 +263,10 @@ in the builder cannot hide in its own reader. The new test benches are:
 `make test-tessel` is separate, because it needs the program built in chapter
 65. It makes a card from `../65-write-and-run-c-code/build/tessel.bin`, types
 `LOAD 0300 /tessel.bin`, and compares all 22,037 bytes in the RAM with the file.
+
+`make test-basic` is separate too, because it needs chapter 23's msbasic
+sources. It makes the card with both files, loads `basic.bin`, starts it,
+answers `MEMORY SIZE?` and `TERMINAL WIDTH?`, and checks that the BASIC says
+23,295 bytes are free and that `PRINT 2+2` gives 4. The Mac waits for silence
+rather than for the monitor's `*` after each line, because the BASIC's
+questions end in `? `.

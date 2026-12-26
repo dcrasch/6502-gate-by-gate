@@ -27,7 +27,8 @@ Any microSD card will do. Only the first 64 kilobytes of it are used, and the fi
 - `filesys.s`: the filesystem reader, and the code of `LOAD` and `DIR`.
 - `LOAD` and `DIR` in the monitor; `LS` is the other name of `DIR`.
 - `tools/mkfs.py`, which builds a card image from host files, and `tools/lsfs.py`, which lists one on the host.
-- Test benches that load a real 22,037-byte program, list the card, and check every byte.
+- A copy of chapter 23's BASIC linked for the RAM at `$0300`, so that the card can hold a BASIC as well as a program.
+- Test benches that load a real 22,037-byte program, list the card, check every byte, and run the BASIC from the card.
 
 ## The four addresses
 
@@ -155,6 +156,50 @@ python3 tools/lsfs.py build/fs.img /
 ```
 
 The tool reads the image with its own parser, so a mistake in `mkfs.py` cannot hide in the same code that reads it back.
+
+### BASIC, too
+
+The card can hold BASIC as well. Chapter 23's BASIC is linked at `$D000` and sits in the ROM, so its `basic.bin` cannot go on the card: `LOAD` writes only the RAM, and this chapter's ROM holds the monitor alone. The folder therefore builds a copy of the BASIC for the RAM at `$0300`, from the same mist64/msbasic sources. `basic.s` is chapter 23's file with one change, and `basic.cfg` links it at `$0300`. The change is the room the BASIC gives a program: it begins above the BASIC itself, at `$2500`, instead of at `$0300`.
+
+With chapter 23 built, its make having fetched the msbasic sources, `make basic` makes the copy and
+
+```
+make image
+```
+
+makes a card with both files:
+
+```
+basic.bin 212B
+tessel.bin 5615
+```
+
+On the board:
+
+```
+*LOAD 0300 /basic.bin
+LOADED 212B
+*0300R
+
+MEMORY SIZE?
+TERMINAL WIDTH?
+
+ 23295 BYTES FREE
+
+COPYRIGHT 1977 BY MICROSOFT CO.
+
+OK
+PRINT 2+2
+ 4
+
+OK
+```
+
+`LOADED 212B` is 8,491 bytes. An `A` at `MEMORY SIZE?` makes the BASIC say who wrote it, as it does in chapter 23; a Return lets it find the RAM. A Return at `TERMINAL WIDTH?` keeps the 40 columns of our screen. The RAM it finds runs from `$2500`, above its code, to `$8000`, where the LEDs are, so it reports 23,295 bytes free for a program.
+
+`basic.bin` and `tessel.bin` both load at `$0300`, so only one of them is in the RAM at a time. S1 starts the monitor again.
+
+The copy has to move for the RAM for two reasons. Its `JMP COLD_START` and its calls into the monitor are absolute addresses, so it cannot simply be dropped at another address: the linker must place every label again. And the BASIC scans the RAM from the start of its program's room to find where the RAM ends, so that room cannot be inside the BASIC's own code.
 
 ## Booting the monitor
 
@@ -581,11 +626,19 @@ The test benches cannot read a real card, so `sdcard_model.v` is a card for them
 make test-tessel
 ```
 
+`basic_tb` is the BASIC's load. Its card holds both files. The Mac loads `basic.bin`, starts it, answers the BASIC's two questions, and asks for 2+2; the bench checks that the BASIC reports 23,295 bytes free and that the answer is 4. It too is separate, because it needs chapter 23's msbasic sources:
+
+```
+make test-basic
+```
+
+The Mac has a `BLIND` mode for this bench. The BASIC's questions end in `? `, not in the monitor's `*`, so after each line the Mac waits for silence instead of for a prompt.
+
 `frame_tb` takes a full frame from the display after the monitor's prompt and checks every pixel against the two memories of the picture. `board_tb` runs the load through `board.v` and the six SD pins, checks that the program loaded, checks every byte the Mac hears through pin 69, and checks that S1 starts the monitor again.
 
 The two host tools have their own tests. `tools/test_mkfs.py` builds images and reads them with a second, independent parser. `tools/test_lsfs.py` builds images by hand, in the format, so the lister is checked against the format rather than against another reader. `make test-mkfs` and `make test-lsfs` run them alone; `make test` runs them with the fifteen test benches.
 
-One test-bench bug is worth remembering, because it looked like a monitor bug. The Mac waits for the monitor's prompt before typing the next line. The ready test had been written for chapter 23, which also ran Microsoft's BASIC: it accepted a question mark and a space as the BASIC's `MEMORY SIZE?` prompt. The monitor's own error messages begin with `? `, so after `? Not found` the Mac thought the computer was ready and typed on before the monitor had printed its `*`. Waiting for the `*` alone fixed it. The monitor was right all along.
+One test-bench bug is worth remembering, because it looked like a monitor bug. The Mac waits for the monitor's prompt before typing the next line. The ready test had been written for chapter 23, which also ran Microsoft's BASIC: it accepted a question mark and a space as the BASIC's `MEMORY SIZE?` prompt. The monitor's own error messages begin with `? `, so after `? Not found` the Mac thought the computer was ready and typed on before the monitor had printed its `*`. Waiting for the `*` alone fixed it. The monitor was right all along. `BLIND`, which `basic_tb` turns on, is the one place where a `? ` prompt is expected: there the Mac types into the BASIC, not into the monitor.
 
 ## Where we are
 

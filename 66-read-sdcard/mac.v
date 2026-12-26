@@ -14,6 +14,13 @@
 // which may not come back. After such a line, a moment of silence will do as
 // well: 1 ms here, a tenth of a second in tools/term.py, where the USB adds
 // its own delays.
+//
+// BLIND is for a session with something other than the monitor: with it, the
+// Mac does not wait for the monitor's prompt after a line, but types the next
+// line when the computer has been silent for QUIET. That is how basic_tb
+// answers the BASIC's MEMORY SIZE? and TERMINAL WIDTH?, which end in "? "
+// rather than in "*".
+//
 // So it never sends a key while the one before still waits to be read: the
 // computer keeps only one. When the file is done, done is 1. The Mac keeps
 // everything it hears, from the start, in heard.
@@ -33,6 +40,7 @@ module mac (
     parameter BIT   = 8746;             // nanoseconds
     parameter LIMIT = 64'd4_000_000_000; // how long it waits for an answer: 4 s
     parameter QUIET = 1_000_000;        // the silence that will do after some lines: 1 ms
+    parameter BLIND = 0;                // 1: after every line, silence is enough
 
     reg [7:0] text  [0:8191];       // what it types
     integer   length  = 0;
@@ -164,7 +172,8 @@ module mac (
             while (heard[count - 1] != 10 && waited < LIMIT) wait_for(count, 0);
             // ...then until the computer is ready again, or, after a line that
             // may get no answer, silent.
-            wait_for(count - 1, (text[i] == 27 || (text[first] >= "0" && text[first] <= "9")) ? 2 : 1);
+            wait_for(count - 1, BLIND ? 2 :
+                     (text[i] == 27 || (text[first] >= "0" && text[first] <= "9")) ? 2 : 1);
             ready_at[lines] = count;
             i = i + 1;
             lines = lines + 1;
