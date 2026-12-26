@@ -1,0 +1,202 @@
+# Chapter 67: Sound
+
+Chapter 66 gave the computer a card full of programs. This chapter gives it a
+voice. Three addresses on the bus drive a square-wave oscillator, and the
+sample stream it makes travels to the monitor or television over the HDMI
+cable that is already there, inside the blanking intervals of the picture.
+The tune is also built into the sound circuit, so it lives in `board.fs` and
+starts by itself at power-on, with no card or program needed.
+
+Nothing is added to the board: no wire, no pin, no DAC, no separate audio
+connector. The four differential pairs of the HDMI socket carry both picture
+and sound. The monitor at the other end of the cable does the rest.
+
+The code is in [`67-sound/`](../67-sound/). The board bitstream plays the
+tune by itself as soon as it is flashed. To play it again from the card,
+build the tune with `make sound`, then build the card with `make image`, or
+just load the tune:
+
+```
+*LOAD 0300 /sound.bin
+LOADED 0076
+*0300R
+```
+
+`LOADED 0076` is 118 bytes. The opening of "Ode to Joy" plays, then the `*`
+prompt returns.
+
+## What the chapter adds
+
+- `sound.v`: a sound device on the bus at `$8040` to `$8042`.
+- `hdmi.v`: a true HDMI transmitter that adds data islands, InfoFrames and
+  audio packets to the DVI signal of chapters 5 to 66.
+- `tmds.v`: chapter 5's TMDS encoder extended with video guard bands,
+  data-island guard bands and TERC4.
+- `sound.s` and `sound.cfg`: a small tune linked at `$0300`, and an updated
+  card image that carries it with the BASIC and `tessel.bin`.
+- `sound_tb`, `sound_card_tb` and `hdmi_tb`: test benches for the device, the
+  tune and the whole HDMI stream.
+
+The monitor's title changes to `Chapter 67: Sound`; everything else from
+chapter 66 stays.
+
+## The three sound addresses
+
+| Address | Read | Write |
+|---|---|---|
+| `$8040` | phase increment low byte | set it |
+| `$8041` | phase increment high byte | set it |
+| `$8042` | volume, 0 to 255 | set it; 0 is silence |
+
+The phase is 16 bits wide and is advanced 48,000 times a second. Its top bit
+makes a square wave, so with a phase increment `inc` the frequency is
+
+```
+f = inc * 48000 / 65536 Hz
+```
+
+and the increment for a frequency `f` is `round(f * 65536 / 48000)`. The step
+between notes is 0.7324 Hz, which is fine for a simple beeper and for a tune.
+Some useful values:
+
+| Note | Frequency | Increment |
+|---|---|---|
+| C4 | 261.63 Hz | `$0165` |
+| D4 | 293.66 Hz | `$0191` |
+| E4 | 329.63 Hz | `$01C2` |
+| F4 | 349.23 Hz | `$01DD` |
+| G4 | 392.00 Hz | `$0217` |
+
+Each sample is a signed 16-bit number: `+volume*128` when bit 15 of the phase
+is 1, `-volume*128` when it is 0. Volume 0 or an increment of 0 gives silence.
+Reset clears all three registers.
+
+BASIC can play notes too: `POKE 32832,lo: POKE 32833,hi: POKE 32834,vol`
+writes `$8040`, `$8041` and `$8042`.
+
+### Why 48,000 samples a second?
+
+The pixel clock is 25.2 MHz. Divide it by 48,000 and the answer is exactly
+525:
+
+```
+25,200,000 / 48,000 = 525
+```
+
+One tick of the pixel clock every 525 makes the sample clock. There is no
+second clock, no clock-domain crossing and no PLL to change: `sound.v` counts
+pixel clocks, and the HDMI transmitter consumes the samples on the same
+clock. The sample rate is exact to the crystal.
+
+## Sound over HDMI
+
+Chapter 5's output is a DVI signal: it sends TMDS video bytes in the picture
+and control codes during blanking. DVI monitors accept it, but it has no room
+for sound. HDMI uses the blanking intervals for **data islands**, short
+packets encoded in TERC4 instead of TMDS. A DVI-only monitor may ignore them;
+an HDMI sink decodes them into audio.
+
+One line of our 640 × 480 mode is 800 pixels. The horizontal sync pulse is
+low from 656 to 751. A data island of two 32-pixel packets fits wholly inside
+that low pulse, so the sync edges at 656 and 752 stay in ordinary control
+periods and a display that recovers sync from control characters loses no
+edge:
+
+| x | use |
+|---|---|
+| 0–639 | picture |
+| 640–659 | control (hsync falls at 656) |
+| 660–667 | data-island preamble (8 pixels) |
+| 668–669 | leading guard band |
+| 670–733 | two packets × 32 pixels |
+| 734–735 | trailing guard band |
+| 736–789 | control (hsync rises at 752) |
+| 790–797 | video preamble, if the next line has picture |
+| 798–799 | video guard band, if the next line has picture |
+
+The island is sent on every line, including vertical blanking. Each packet is
+32 TMDS characters. Channel 0 (blue) carries HSYNC and VSYNC in bits 1:0, one
+header bit in bit 2, and a 0 on the island's first character and 1 afterwards
+in bit 3. Channels 1 and 2 carry four bits each: two bits per subpacket. The
+packet header is 3 bytes plus a BCH parity byte; its 32 bits are sent one bit
+per character on channel 0. The body is four subpackets, each 7 bytes plus a
+BCH parity byte, sent two bits per character on channels 1 and 2. BCH uses
+the HDMI polynomial `G(x) = 1 + x^6 + x^7 + x^8`, LSB first.
+
+The two slots of an island are chosen in this order:
+
+1. **Audio clock regeneration** when due. The packet carries N = 6144 and
+   CTS = 25200. The display rebuilds the audio clock as
+   `f_pixel × N / (128 × CTS)`, which is `25.2 MHz × 6144 / (128 × 25200) =
+   48 kHz`. A new packet is sent every 48 samples, 25,200 pixel clocks.
+2. **Audio sample packet** when four samples wait in the FIFO. It carries up
+   to four stereo frames; we fill all four with the same mono sample on left
+   and right. Each frame is 24-bit left-justified (the 16-bit sample in the
+   top bits, zeros below), with IEC 60958 valid/user bits 0, even parity and
+   consumer channel status: PCM, 48 kHz, 16-bit, copy permitted, block start
+   marked by the header's B flag every 192 frames.
+3. **General Control Packet** clearing AV mute, and the **InfoFrames**, once
+   per frame after the start of vertical sync: AVI (VIC 1, 640 × 480, RGB
+   full range, 4:3, IT content, underscan), Audio (two channels, stream
+   header), and SPD ("6502", "Our Own 6502", PC general). The AVI InfoFrame
+   also helps a television show 640 × 480 as 4:3 at full range and without
+   overscan.
+4. **Null packets** in unused slots.
+
+The fixed InfoFrame bytes were computed and checked in the test bench. The
+AVI body is `82 02 0D BC 12 18 88 01 00 ...`; Audio InfoFrame is
+`84 01 0A 70 01 ...`; SPD is `83 01 19 16 ...`.
+
+## The tune, in the board and on the card
+
+The same opening of "Ode to Joy" — E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4
+D4 D4 — is built into `sound.v` as a small note table and sample counter. It
+is part of the FPGA circuit, so it is present in `board.fs`; as soon as reset
+lets go it starts playing on its own while the monitor appears normally.
+Writing any of `$8040`–`$8042` from a program takes over immediately; after
+the tune ends it goes silent.
+
+`sound.s` plays the tune under the processor's control instead. It uses three
+bytes per note: increment low, increment high, and the number of delay sweeps.
+Each sweep is a pair of 256-count loops, about 26 ms at 12.6 MHz. It plays
+fifteen notes at volume 64, then writes 0 to the volume and returns to the
+monitor.
+
+`sound.cfg` links the program at `$0300`, the same place as the BASIC and
+`tessel.bin`. They all share the RAM address, so only one is loaded at a
+time. The card image built by `make image` holds all three:
+
+```
+basic.bin: 8491 bytes, header at $000A
+tessel.bin: 22037 bytes, header at $2142
+sound.bin: 118 bytes, header at $7765
+build/fs.img: 30720 bytes, 60 sectors
+```
+
+## Test benches
+
+`make test` now runs nineteen test benches and the two filesystem tools'
+tests. The new ones are:
+
+- `sound_tb`: registers, read-back, the tick period (shortened to 8 clocks
+  for simulation), the phase accumulator and square wave, and silence.
+- `auto_tune_tb`: the built-in tune starts on reset, moves from E4 to F4
+  after the right durations, and stops when a register is written.
+- `sound_card_tb`: loads `sound.bin` from a card model through the monitor,
+  runs it, checks E4's increment and volume, and hears both signs of the wave.
+- `hdmi_tb`: decodes two complete 640 × 480 frames from `hdmi.v`: all video
+  pixels, control periods, preambles and guard bands; every packet of the
+  2,100 slots; every BCH parity byte; General Control, AVI, Audio and SPD
+  bytes; ACR N and CTS; and every recovered audio sample in order with its
+  IEC 60958 parity and channel status.
+
+`make board` still fits the Tang Nano 20K: the build uses about 4,316 LUT4s
+and runs at about 46.1 MHz, above the 25.2 MHz pixel clock.
+
+## Where we are
+
+The computer has a voice now, and no wire was added to the board. The sound
+device is one monophonic square wave; it is enough for beeps and a tune, and
+the card still holds the programs. The next steps would be envelopes,
+more than one voice or waveform, and maybe playing sample files from the SD
+card through the same HDMI audio path.
