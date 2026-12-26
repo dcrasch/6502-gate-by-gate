@@ -22,6 +22,7 @@ module auto_tune_tb;
     sound #(.PERIOD(PERIOD), .AUTO_TUNE(1)) dut (
         .clk               (clk),
         .reset             (reset),
+        .taken_over        (1'b0),
         .step              (step),
         .inc_low_selected  (inc_low_sel),
         .inc_high_selected (inc_high_sel),

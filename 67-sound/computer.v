@@ -1,7 +1,8 @@
-// Chapter 67: the computer from chapter 66, with a sound device. Three more
-// addresses, $8040 to $8042, set the phase increment and volume of a square
-// wave, and the sample goes out to the board's HDMI transmitter. The rest is
-// chapter 66's.
+// Chapter 67: the computer from chapter 66, with a sound device and a YM2149
+// chip. Three addresses, $8040 to $8042, set the phase increment and volume
+// of a square wave. The YM2149 (JT49) at $8050 and $8051 has its own three
+// channels, noise and envelope. Both samples are mixed and sent to the
+// board's HDMI transmitter. The rest is chapter 66's.
 //
 // Chapter 66: the computer from chapter 23, with an SD card reader. The board
 // has a socket for a microSD card, and the reader below talks to it; this file
@@ -32,6 +33,8 @@
 //   $8040         sound: write/read the low byte of the phase increment
 //   $8041         sound: write/read the high byte of the phase increment
 //   $8042         sound: write/read the volume (0 is silence)
+//   $8050         YM2149: write the number (0 to 15) of its selected register
+//   $8051         YM2149: write the selected register, or read it
 //   $9C00-$9FFF   the colors: 1,024 bytes. The display shows the first
 //                 1,000, one for each cell of 8 x 8 pixels
 //   $A000-$BFFF   the bitmap: 8,192 bytes. The display shows the first
@@ -45,7 +48,10 @@ module computer #(
     // test benches take CLK_DIV = 0 and SIMULATE = 1, so that a card comes up
     // in a moment of simulation instead of a moment of real time.
     parameter [2:0] SD_CLK_DIV = 3'd1,
-    parameter       SD_SIMULATE = 0
+    parameter       SD_SIMULATE = 0,
+    // The YM2149 startup tune plays by default; tests that only want the
+    // square-wave sound device can turn it off.
+    parameter       YM_BOOT = 1
 ) (
     input  wire        clk,
     input  wire        reset,       // 1: the processor starts again
@@ -76,7 +82,7 @@ module computer #(
     output wire        sd_dat1,
     output wire        sd_dat2,
     output wire        sd_dat3,
-    // Chapter 67: the 48 kHz mono sound sample and its tick, for HDMI.
+    // Chapter 67: the mixed 48 kHz mono sound sample and its tick, for HDMI.
     output wire [15:0] sound_sample,
     output wire        sound_tick
 );
@@ -109,6 +115,8 @@ module computer #(
     wire sound_inc_low_selected;
     wire sound_inc_high_selected;
     wire sound_volume_selected;
+    wire ym_select_selected;
+    wire ym_data_selected;
     assign ram_selected    = (address[15] == 1'b0);          // $0000-$7FFF
     assign rom_selected    = (address[15:14] == 2'b11);      // $C000-$FFFF
     assign leds_selected   = (address == 16'h8000);          // one address, all sixteen bits
@@ -125,6 +133,8 @@ module computer #(
     assign sound_inc_low_selected  = (address == 16'h8040);
     assign sound_inc_high_selected = (address == 16'h8041);
     assign sound_volume_selected   = (address == 16'h8042);
+    assign ym_select_selected      = (address == 16'h8050);
+    assign ym_data_selected        = (address == 16'h8051);
 
     // All four memories see the low bits of every address, and all four
     // answer. They do not know whether they were meant.
@@ -276,11 +286,16 @@ module computer #(
     // the LEDs: a byte stored at one of them stays until it is changed, and
     // reading gives it back. The device makes a new sample every 525 ticks;
     // the board's HDMI transmitter turns those samples into audio packets.
-    wire [7:0] sound_data;
+    wire [7:0]  sound_data;
+    wire [15:0] square_sample;
+    wire        square_tick;
+    wire [7:0]  ym_data;
+    wire        ym_taken_over;
 
-    sound the_sound (
+    sound #(.AUTO_TUNE(0)) the_sound (
         .clk               (clk),
         .reset             (reset),
+        .taken_over        (ym_taken_over),
         .step              (step),
         .inc_low_selected  (sound_inc_low_selected),
         .inc_high_selected (sound_inc_high_selected),
@@ -288,8 +303,26 @@ module computer #(
         .write             (write),
         .data_out          (data_out),
         .data_in           (sound_data),
-        .sample            (sound_sample),
-        .tick              (sound_tick)
+        .sample            (square_sample),
+        .tick              (square_tick)
+    );
+
+    // Chapter 67: the YM2149 example. Its three tone channels, noise and
+    // envelope are mixed with the square wave at 48 kHz for HDMI.
+    ym2149 #(.BOOT_ENABLE(YM_BOOT)) the_ym2149 (
+        .clk             (clk),
+        .reset           (reset),
+        .step            (step),
+        .select_selected (ym_select_selected),
+        .data_selected   (ym_data_selected),
+        .write           (write),
+        .data_out        (data_out),
+        .data_in         (ym_data),
+        .square_sample   (square_sample),
+        .square_tick     (square_tick),
+        .audio_sample    (sound_sample),
+        .audio_tick      (sound_tick),
+        .taken_over      (ym_taken_over)
     );
 
     // The processor gets the answer of the one it was talking to. The LEDs
@@ -305,6 +338,7 @@ module computer #(
                      (sd_data_selected | sd_status_selected) ? sd_data :
                      (sound_inc_low_selected | sound_inc_high_selected |
                       sound_volume_selected) ? sound_data              :
+                     ym_data_selected  ? ym_data                       :
                      colors_selected   ? colors_data                   :
                      bitmap_selected   ? bitmap_data                   : 8'h00;
 endmodule

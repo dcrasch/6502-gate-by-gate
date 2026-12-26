@@ -1,19 +1,29 @@
 # Chapter 67: Sound
 
 This folder adds sound to the computer of chapter 66. It keeps the SD card
-reader and its two monitor commands, `LOAD` and `DIR` (also `LS`), and gives
-the processor three more addresses, `$8040` to `$8042`, for a square-wave
-sound device. The sound goes out over the existing HDMI cable in the blanking
-intervals of the picture, as HDMI audio packets: there is no extra pin, wire,
-DAC or speaker connector.
+reader and its two monitor commands, `LOAD` and `DIR` (also `LS`), and adds
+two sound devices: a simple square-wave generator at `$8040` to `$8042`
+(`sound.v`) and a YM2149 at `$8050` and `$8051`, built around Jose Tejada's
+JT49 Verilog core (`jt49/`, `ym2149.v`). All sound goes out over the existing
+HDMI cable in the blanking intervals of the picture, as HDMI audio packets:
+there is no extra pin, wire, DAC or speaker connector.
+
+On power-on the YM2149 plays the first 30 seconds of the example
+`examples/ym/Great.ym` from
+[ym2149-rs](https://github.com/slippyex/ym2149-rs/tree/main/examples). The
+tune is compressed into `ym2149_boot.bin`/`ym2149_boot.hex` and is part of
+`board.fs`: a small hardware player in `ym2149.v` writes the JT49 registers at
+50 Hz, so it starts by itself and the monitor is ready immediately. The first
+program that writes a YM2149 register takes over from it.
 
 The card holds Lee Davison's filesystem for the 6502
 (https://6502.org/users/mycorner/6502/filesys/), not FAT; `tools/mkfs.py`
 builds an image from host files and `tools/lsfs.py` lists one on the host.
-This chapter's card also carries `/sound.bin`, a short tune built from
-`sound.s`.
+This chapter's card also carries `/sound.bin` (a short square-wave tune from
+`sound.s`) and `/ym2149.bin` (a 106-second version of the YM2149 tune, played
+by the 6502 with `ym2149.s`).
 
-The board starts the monitor:
+The board starts the monitor while the YM2149 tune plays:
 
 ```
 Our Own 6502, Gate by Gate
@@ -24,7 +34,7 @@ LOAD 0300 /sound.bin plays a tune over HDMI.
 *
 ```
 
-Type the two lines and the tune plays over the monitor's speakers:
+The old square-wave tune can still be played from the card:
 
 ```
 *LOAD 0300 /sound.bin
@@ -32,10 +42,18 @@ LOADED 0076
 *0300R
 ```
 
-`LOADED 0076` is the length of the file in hexadecimal: 118 bytes. The monitor
-makes the same sound if you write the registers from a program of your own,
-or from BASIC with `POKE`. The program from chapter 65 still loads and runs
-with `LOAD 0300 /tessel.bin`: it is the same card system underneath.
+`LOADED 0076` is the length of the file in hexadecimal: 118 bytes. The full
+YM2149 example is loaded higher in RAM, at `$0280`:
+
+```
+*LOAD 0280 /ym2149.bin
+LOADED 7C02
+*0280R
+```
+
+It plays for about 106 seconds and then stops. The program from chapter 65
+still loads and runs with `LOAD 0300 /tessel.bin`: it is the same card system
+underneath.
 
 ## The three sound addresses
 
@@ -66,13 +84,54 @@ divided by 48,000 is exactly 525 pixel clocks, so `sound.v` produces one
 sample every 525 ticks. The board's HDMI transmitter picks the samples up and
 sends them as audio packets.
 
-The tune is also built into `sound.v`, so it is part of `board.fs` and starts
-by itself as soon as the board comes out of reset: it does not need the SD
-card or a program to start it. Any write to `$8040`–`$8042` from a program
-takes over from the built-in tune immediately; when the built-in tune ends on
-its own, the output goes silent until a program writes the registers. Loading
-and running `/sound.bin` from the card plays the same tune again under the
-processor's control.
+`sound.v` can also hold the old built-in Ode to Joy (the optional
+`AUTO_TUNE` melody), but the board now turns that off: the startup tune comes
+from the YM2149 instead. Loading and running `/sound.bin` from the card plays
+the square-wave tune under the processor's control.
+
+## The YM2149 and its startup tune
+
+The YM2149 (also known as the AY-3-8910) has three square-wave tone channels,
+a noise generator and an envelope generator. Here it is Jose Tejada's JT49
+Verilog clone, unmodified, in `jt49/`:
+
+- https://github.com/jotego/jt49 (GPL-3.0; the same license text is in
+  `LICENSE-GPL-3.0`)
+
+`ym2149.v` wraps JT49 as a device on the bus:
+
+| Address | Read | Write |
+|---|---|---|
+| `$8050` | — | choose a YM2149 register, 0 to 15 |
+| `$8051` | read the chosen register | write it |
+
+JT49 wants a clock enable that is not permanently high. The wrapper makes a
+2 MHz enable from the 25.2 MHz pixel clock with 5 pulses every 63 ticks
+(`25,200,000 × 5 / 63 = 2,000,000`), which is the Atari ST clock the YM2149
+datasheet and the ym2149-rs examples use. A tone period of 284 therefore gives
+440 Hz: `2,000,000 / (16 × 284) = 440.14`. The chip's 10-bit unsigned output is
+sampled at 48 kHz, passed through a slow DC-removal filter, scaled to 16 bits,
+and mixed with the square-wave device before HDMI. The wrapper's `taken_over`
+signal stops the old `sound.v` melody when the YM2149 is used.
+
+The startup tune is a hardware player inside `ym2149.v`. At 50 Hz it reads a
+compressed register stream from `ym2149_boot.hex` (from `ym2149_boot.bin`,
+7,447 bytes, 1,500 frames = 30 s) and writes the JT49 registers directly.
+`tools/ym2149_regs.py` makes that file from `examples/Great.ym`, copied from
+the ym2149-rs examples. Each frame is a list of changed registers: register
+number (0..13), value, ..., `$FF` ends the frame; `$FE` ends the tune. Empty
+frames are just `$FF`. In the full song there are some frames with no changed
+registers; the hardware player simply waits 20 ms for those too. Any write by
+the processor to `$8050` or `$8051` stops the hardware player, which is how
+`ym2149.s` takes over.
+
+`ym2149.s` is the 6502 example program. It reads the same format from its own
+embedded copy, `ym2149_data.bin` (5,300 frames = 106 s, 31,630 bytes), from
+$0280; its delay loop is about 252,000 CPU cycles per frame, 50 Hz. The data
+is larger than the 6502 ROM's spare room, so `make image` puts it on the SD
+card. `ym2149.cfg` links the player and data at `$0280` to leave the monitor's
+line buffer at `$0200`–`$027F` untouched; the program returns to the monitor
+when the tune ends.
 
 ## Sound over HDMI
 
@@ -258,8 +317,8 @@ step.
 ## The tune on the card
 
 `sound.s` is a tiny 6502 program linked at `$0300` by `sound.cfg`. It plays
-the opening of "Ode to Joy" by storing three bytes per note into the sound
-registers: increment low, increment high, and volume 64. After each note it
+the opening of "Ode to Joy" on the square-wave device by storing three bytes
+per note: increment low, increment high, and volume 64. After each note it
 waits about 26 ms per sweep in a simple delay loop. At the end it writes 0 to
 the volume and returns with `RTS` to the monitor.
 
@@ -268,7 +327,7 @@ make sound
 ```
 
 builds `build/sound.bin` (118 bytes). `make image` puts it on the card with
-the BASIC and `tessel.bin`. On the board:
+the BASIC, `tessel.bin` and `ym2149.bin`. On the board:
 
 ```
 *LOAD 0300 /sound.bin
@@ -298,13 +357,14 @@ make image
 ```
 
 The second makes a card with the BASIC (and, when its dependencies are
-built, `tessel.bin` and `sound.bin`). `mkfs.py` prints:
+built, `tessel.bin`, `sound.bin` and `ym2149.bin`). `mkfs.py` prints:
 
 ```
-basic.bin: 8491 bytes, header at $000A
-tessel.bin: 22037 bytes, header at $2142
-sound.bin: 118 bytes, header at $7765
-build/fs.img: 30720 bytes, 60 sectors
+basic.bin: 8491 bytes, header at $000C
+tessel.bin: 22037 bytes, header at $2144
+sound.bin: 118 bytes, header at $7767
+ym2149.bin: 31746 bytes, header at $77EA
+build/fs.img: 62464 bytes, 122 sectors
 ```
 
 On the board:
@@ -334,8 +394,9 @@ takes. At `MEMORY SIZE?`, `A` makes the BASIC say who wrote it, as in chapter
 40 columns of our screen. The RAM it finds runs from `$2500`, above its code,
 to `$8000`, where the LEDs are, so it reports 23,295 bytes free.
 
-`basic.bin`, `tessel.bin` and `sound.bin` all load at `$0300`, so only one of
-them is in the RAM at a time. S1 starts the monitor again.
+`basic.bin`, `tessel.bin` and `sound.bin` load at `$0300`, and `ym2149.bin`
+loads at `$0280`, so only one of them is in the RAM at a time. S1 starts the
+monitor again and restarts the YM2149 startup tune.
 
 ## The pins
 
@@ -359,7 +420,10 @@ does not accept an initializer on an inline `enum`, and does not accept default
 argument values on a task). The original is GPL-3.0, and this folder carries a
 copy of that license in `LICENSE-GPL-3.0`; those two files are under it.
 Everything else in this folder is ours, under the MIT license of the repository
-(`../LICENSE`).
+(`../LICENSE`). The files in `jt49/` are Jose Tejada's JT49 core, under GPL-3.0
+(see `LICENSE-GPL-3.0`), used unmodified. `examples/Great.ym` comes from the
+ym2149-rs examples directory; `ym2149_boot.bin` and `ym2149_data.bin` are the
+register streams converted from it with `tools/ym2149_regs.py`.
 
 `sdcard.v` is ours: it wraps `sd_reader.sv` as a device on the bus, gathering
 the 512 bytes of a sector into a buffer so that the processor may read them at
@@ -380,7 +444,7 @@ fixed 640 × 480 timing and single pixel clock.
 
 ## Test benches
 
-`make test` runs the nineteen test benches and the two tools' tests;
+`make test` runs the twenty-two test benches and the two tools' tests;
 `make test-mkfs` and `make test-lsfs` run only the tools' tests, and
 `make test-tessel` loads the program from chapter 65. `tools/test_mkfs.py` and
 `tools/test_lsfs.py` read the images with their own parsers, so that a mistake
@@ -389,9 +453,15 @@ in the builder cannot hide in its own reader. The test benches are:
 - `sound_tb` writes and reads the three sound registers, checks the shortened
   48 kHz tick, and checks the phase accumulator's square wave and silence at
   volume 0 or increment 0.
-- `auto_tune_tb` checks the built-in tune: it begins on reset without a
-  processor write, advances from E4 to F4 after the right durations, and is
-  stopped when a program writes a register.
+- `auto_tune_tb` checks the optional old square-wave tune in `sound.v`.
+- `ym2149_tb` writes the YM2149 registers through `$8050`/`$8051`, checks
+  read-back, measures a 440 Hz tone's period in JT49, and checks the mixed
+  audio output swings both ways.
+- `ym_boot_tb` checks the hardware startup player: frame 0 and frame 3 of
+  `Great.ym` arrive in JT49 without the processor, and a processor write
+  stops the built-in player.
+- `ym2149_card_tb` puts `ym2149.bin` on a card, loads it at `$0280`, runs it,
+  and checks the first YM2149 frame and that JT49 starts toggling.
 - `sound_card_tb` puts `sound.bin` on a card, has the Mac load and run it,
   checks the first note's increment (E4) and volume, and listens for both
   signs of the square wave.
@@ -426,12 +496,9 @@ questions end in `? `.
 
 ## Where we are
 
-The computer now has a voice. Three memory-mapped registers feed a square-wave
-oscillator whose 48 kHz sample stream is packetized and carried in HDMI data
-islands, with no extra hardware on the board. The tune is built into the
-bitstream and starts on power-on, so flashing `board.fs` is enough to hear it;
-the SD card still holds `sound.bin` for playing the tune again.
-
-The sound device is one monophonic square wave, not samples or multiple
-voices; the next natural steps would be envelope control, more waveforms or
-channels, and playing PCM files from the card.
+The computer now has a voice—and a YM2149. The square-wave device and the
+JT49 YM2149 are mixed into a 48 kHz stream and carried in HDMI data islands,
+with no extra hardware on the board. The YM2149 startup tune is in `board.fs`
+and starts on power-on; the SD card holds the longer `ym2149.bin` and the
+small `sound.bin`. The next natural steps would be PCM samples or more
+examples from the ym2149-rs collection.

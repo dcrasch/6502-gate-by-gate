@@ -33,6 +33,7 @@ module sound #(
 ) (
     input  wire        clk,
     input  wire        reset,
+    input  wire        taken_over,      // 1: another sound device (YM2149) is in use
     input  wire        step,            // 1: the tick that ends a cycle
     input  wire        inc_low_selected,   // $8040
     input  wire        inc_high_selected,  // $8041
@@ -146,6 +147,8 @@ module sound #(
                 if (inc_high_selected) inc_high <= data_out;
                 if (volume_selected)   volume   <= data_out;
             end
+            if (taken_over)
+                auto_active <= 1'b0;        // the YM2149 has taken over
 
             if (sample_tick) begin
                 phase <= next_phase;

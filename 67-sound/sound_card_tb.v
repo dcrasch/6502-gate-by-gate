@@ -34,7 +34,7 @@ module sound_card_tb;
     wire sdcmd_out;
     assign sd_cmd = sdcmd_drive ? sdcmd_out : 1'bz;
 
-    computer #(.SD_CLK_DIV(3'd0), .SD_SIMULATE(1)) dut (
+    computer #(.SD_CLK_DIV(3'd0), .SD_SIMULATE(1), .YM_BOOT(0)) dut (
         .clk            (clk),
         .reset          (1'b0),
         .step           (step),

@@ -5,11 +5,14 @@
 # chapter's, and sound.s is a little tune that can be loaded from the card.
 #   make program         assemble sdcard.s: build/sdcard.bin, build/sdcard.lst, rom.hex
 #   make sound           assemble sound.s: build/sound.bin
+#   make ym2149          assemble ym2149.s and embed the YM tune: build/ym2149.bin
 #   make listing         show the listing of the assembler
 #   make test            run the test benches (and the filesystem tools' own tests)
 #   make test-sound      test the sound device: sound.v
 #   make test-auto-tune  test the built-in tune that starts at power-on
 #   make test-sound-card load and run sound.bin from a card image
+#   make test-ym2149     test the JT49 YM2149 wrapper: ym2149.v
+#   make test-ym2149-card load and run ym2149.bin from a card image
 #   make test-hdmi       test the HDMI transmitter and its data islands: hdmi.v
 #   make test-sdcard     run one of them: alu, rom, ram, serial, queue, computer, sdcard,
 #                        frame, modes, arithmetic, branches, stack, interrupts, ports, board
@@ -30,7 +33,7 @@ FREQ    = 25.2
 
 # The building blocks of the computer. Test benches and circuits pick what they need.
 # wildcard keeps only the files that are already there, so you can build as you follow along.
-BLOCKS  = $(wildcard timer.v rom.v ram.v picture_ram.v alu.v cpu.v receiver.v transmitter.v queue.v computer.v sound.v)
+BLOCKS  = $(wildcard timer.v rom.v ram.v picture_ram.v alu.v cpu.v receiver.v transmitter.v queue.v computer.v sound.v ym2149.v jt49/*.v)
 # The building blocks of the picture, from chapters 4 to 6.
 PICTURE = raster.v display.v palette.v
 # Chapter 67: the HDMI transmitter and its three TMDS channel encoders.
@@ -47,8 +50,8 @@ SD      = sdcard.v sd_reader.sv sdcmd_ctrl.sv
 CARD    = sdcard_model.v
 
 test: test-mkfs test-lsfs test-alu test-rom test-ram test-serial test-queue test-computer test-sdcard \
-      test-sound test-auto-tune test-sound-card test-hdmi test-frame test-modes test-arithmetic test-branches test-stack \
-      test-interrupts test-ports test-board
+      test-sound test-auto-tune test-sound-card test-ym2149 test-ym-boot test-ym2149-card test-hdmi \
+      test-frame test-modes test-arithmetic test-branches test-stack test-interrupts test-ports test-board
 
 board: %: $(BUILD)/%.fs
 
@@ -74,6 +77,10 @@ $(BUILD)/sdcard.o: font.s console.s serial.s keyboard.s typing.s layout-us.s fil
 rom.hex: $(BUILD)/sdcard.bin
 	python3 tools/hex.py $< $@
 
+# The 30-second YM2149 startup tune, read by ym2149.v.
+ym2149_boot.hex: ym2149_boot.bin tools/hex.py
+	python3 tools/hex.py $< $@
+
 listing: $(BUILD)/sdcard.o
 	cat $(BUILD)/sdcard.lst
 
@@ -92,7 +99,7 @@ $(BUILD)/frame_tb.vvp: $(PICTURE)
 $(BUILD)/hdmi_tb.vvp: $(HDMI) raster.v
 $(BUILD)/board_tb.vvp: board.v $(PICTURE) $(HDMI) serializer.v pll.v
 
-test-%: $(BUILD)/%_tb.vvp
+test-%: $(BUILD)/%_tb.vvp $(BUILD)/ym2149_boot.hex
 	cd $(BUILD) && vvp $*_tb.vvp
 
 # Some test benches read files: the one that fills the ROM, and the palette.
@@ -103,6 +110,10 @@ test-frame test-board: $(BUILD)/palette.hex
 $(BUILD)/rom.hex: rom.hex
 	mkdir -p $(BUILD)
 	cp rom.hex $(BUILD)
+
+$(BUILD)/ym2149_boot.hex: ym2149_boot.hex
+	mkdir -p $(BUILD)
+	cp ym2149_boot.hex $(BUILD)
 
 $(BUILD)/palette.hex: palette.hex
 	mkdir -p $(BUILD)
@@ -138,7 +149,7 @@ $(BUILD)/tessel.txt: Makefile
 	mkdir -p $(BUILD)
 	printf 'LOAD 0300 /tessel.bin\n' > $@
 
-test-tessel: $(BUILD)/tessel_tb.vvp $(BUILD)/tessel.hex $(BUILD)/tessel.txt $(BUILD)/rom.hex
+test-tessel: $(BUILD)/tessel_tb.vvp $(BUILD)/tessel.hex $(BUILD)/tessel.txt $(BUILD)/rom.hex $(BUILD)/ym2149_boot.hex
 	cd $(BUILD) && vvp tessel_tb.vvp
 
 # Chapter 66: chapter 23's BASIC, linked for the RAM at $0300 (basic.cfg) so
@@ -163,6 +174,26 @@ $(BUILD)/sound.bin: $(BUILD)/sound.o sound.cfg
 
 sound: $(BUILD)/sound.bin
 
+# Chapter 67: the YM2149 example, linked at $0280 with its tune data.
+$(BUILD)/ym2149.o: ym2149.s ym2149_data.bin
+	mkdir -p $(BUILD)
+	ca65 -l $(BUILD)/ym2149.lst -o $@ $<
+
+$(BUILD)/ym2149.bin: $(BUILD)/ym2149.o ym2149.cfg
+	ld65 -C ym2149.cfg -o $@ $(BUILD)/ym2149.o
+
+ym2149: $(BUILD)/ym2149.bin
+
+$(BUILD)/ym2149.hex: $(BUILD)/ym2149.bin tools/mkfs.py
+	python3 tools/mkfs.py $(BUILD)/ym2149.img $(BUILD)/ym2149.bin --hex $@
+
+$(BUILD)/ym2149.txt: Makefile
+	mkdir -p $(BUILD)
+	printf 'LOAD 0280 /ym2149.bin\n0280R\n' > $@
+
+test-ym2149-card: $(BUILD)/ym2149_card_tb.vvp $(BUILD)/ym2149.hex $(BUILD)/ym2149.txt $(BUILD)/rom.hex $(BUILD)/ym2149_boot.hex
+	cd $(BUILD) && vvp ym2149_card_tb.vvp
+
 $(BUILD)/sound.hex: $(BUILD)/sound.bin tools/mkfs.py
 	python3 tools/mkfs.py $(BUILD)/sound.img $(BUILD)/sound.bin --hex $@
 
@@ -173,12 +204,15 @@ $(BUILD)/sound.txt: Makefile
 test-auto-tune: $(BUILD)/auto_tune_tb.vvp
 	cd $(BUILD) && vvp auto_tune_tb.vvp
 
-test-sound-card: $(BUILD)/sound_card_tb.vvp $(BUILD)/sound.hex $(BUILD)/sound.txt $(BUILD)/rom.hex
+test-ym-boot: $(BUILD)/ym_boot_tb.vvp $(BUILD)/ym2149_boot.hex
+	cd $(BUILD) && vvp ym_boot_tb.vvp
+
+test-sound-card: $(BUILD)/sound_card_tb.vvp $(BUILD)/sound.hex $(BUILD)/sound.txt $(BUILD)/rom.hex $(BUILD)/ym2149_boot.hex
 	cd $(BUILD) && vvp sound_card_tb.vvp
 
 # The card with the programs: the BASIC, chapter 65's tessel.bin, and the
 # little tune of this chapter.
-FSFILES = $(BUILD)/basic.bin $(TESSEL) $(BUILD)/sound.bin
+FSFILES = $(BUILD)/basic.bin $(TESSEL) $(BUILD)/sound.bin $(BUILD)/ym2149.bin
 
 $(BUILD)/fs.img: $(FSFILES) tools/mkfs.py
 	python3 tools/mkfs.py $@ $(FSFILES)
@@ -195,12 +229,12 @@ $(BUILD)/basic.txt: Makefile
 	mkdir -p $(BUILD)
 	printf 'LOAD 0300 /basic.bin\n0300R\nA\n\n\nPRINT 2+2\n' > $@
 
-test-basic: $(BUILD)/basic_tb.vvp $(BUILD)/fs.hex $(BUILD)/basic.txt $(BUILD)/rom.hex
+test-basic: $(BUILD)/basic_tb.vvp $(BUILD)/fs.hex $(BUILD)/basic.txt $(BUILD)/rom.hex $(BUILD)/ym2149_boot.hex
 	cd $(BUILD) && vvp basic_tb.vvp
 
 # The test benches that listen to a Mac need it, and the files it reads.
 $(BUILD)/computer_tb.vvp $(BUILD)/board_tb.vvp $(BUILD)/tessel_tb.vvp $(BUILD)/basic_tb.vvp \
-$(BUILD)/sound_card_tb.vvp: mac.v
+$(BUILD)/sound_card_tb.vvp $(BUILD)/ym2149_card_tb.vvp: mac.v
 
 test-mkfs: tools/test_mkfs.py tools/mkfs.py
 	python3 tools/test_mkfs.py
@@ -250,7 +284,7 @@ $(BUILD)/ports.hex: $(BUILD)/ports.bin
 # palette.hex while it builds the memories, so a new program means a new circuit.
 # The SystemVerilog of the SD reader asks for read_verilog -sv.
 # nextpnr is told the clock of the circuit: 25.2 MHz now, the pixel clock.
-$(BUILD)/%.json: %.v $(BLOCKS) $(PICTURE) $(HDMI) serializer.v pll.v $(NAMES) $(SD) rom.hex palette.hex
+$(BUILD)/%.json: %.v $(BLOCKS) $(PICTURE) $(HDMI) serializer.v pll.v $(NAMES) $(SD) rom.hex palette.hex ym2149_boot.hex
 	mkdir -p $(BUILD)
 	yosys -q -p "read_verilog -sv $(filter %.v %.sv,$^); synth_gowin -top top -json $@"
 
@@ -272,5 +306,5 @@ keep-%: $(BUILD)/%.fs
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: test test-mkfs test-tessel test-basic basic sound image board program listing clean
+.PHONY: test test-mkfs test-tessel test-basic basic sound ym2149 image board program listing clean
 .PRECIOUS: $(BUILD)/%_tb.vvp $(BUILD)/%.json $(BUILD)/%_pnr.json $(BUILD)/%.o $(BUILD)/%.bin
