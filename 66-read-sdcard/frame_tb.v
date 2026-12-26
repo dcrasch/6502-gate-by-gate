@@ -1,12 +1,12 @@
 // Chapter 66, test bench for the whole picture: the computer, the raster and
 // the display, wired as in board.v, on one clock, with sdcard.s in the ROM and
 // a model of an SD card on the card's pins (sdcard_model.v). The Mac listens
-// on the serial link, only to know when the program has finished writing: at
+// on the serial link, only to know when the monitor has written its prompt: at
 // that moment the test bench stops the processor, gives it no more steps,
 // which changes nothing in the circuit. Then it takes one full frame from the
 // display, writes it into frame.bmp, and checks every pixel against what the
 // two memories of the picture hold, as in chapters 17 to 23.
-//   vvp frame_tb.vvp            when sdcard.s has written the last byte
+//   vvp frame_tb.vvp            when the monitor has written its prompt
 `timescale 1ns/1ns
 module frame_tb;
     // The color of the border: the one display.v has.
@@ -149,9 +149,9 @@ module frame_tb;
         end
     end
 
-    // The text sdcard.s writes: 108 bytes (the title, then the ten bytes of
-    // the sector). The last byte is the line feed after them.
-    localparam LENGTH = 108;
+    // The text the monitor writes: the title and then its prompt, 131 bytes.
+    // The last byte is the prompt.
+    localparam LENGTH = 131;
 
     reg stop_now = 0;
     integer cycle = 0;
@@ -256,7 +256,7 @@ module frame_tb;
         @(negedge clk);
         @(negedge clk);
         run = 0;
-        $display("cycle %0d: sdcard.s has written the last byte; the processor is held still", cycle);
+        $display("cycle %0d: the monitor has written its prompt; the processor is held still", cycle);
 
         // Wait for the start of a frame: x and y at 0.
         wait (x == 0 && y == 0);

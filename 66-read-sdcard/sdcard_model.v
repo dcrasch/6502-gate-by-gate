@@ -1,26 +1,35 @@
 // Chapter 66, for the test benches: a model of an SD card. It answers the
 // commands that bring a card up (CMD0, CMD8, CMD55, ACMD41, CMD2, CMD3, CMD7,
 // CMD16) and CMD17, the reading of one sector, whose 512 bytes it sends back.
-// Its first sector holds 0, 1, 2 ... 255, 0, 1 ..., so that a reader can check
-// what it read.
+// The card holds 128 sectors, 64 kilobytes, in a memory image filled from a
+// text file: one byte on each line, two hexadecimal digits, as rom.hex is.
+// Without a file of its own it holds 0, 1, 2 ... 255, 0, 1 ... so that a
+// reader can check what it read.
 //
 // It is not a card: it is only as much of one as sd_reader.sv asks for. The
 // card sends and receives most significant bit first, changes the line on the
 // falling edge of the card's clock, and is read on the rising edge.
 
-module sdcard_model (
+module sdcard_model #(
+    parameter FILE = ""         // empty: only the pattern below
+) (
     input  wire sdclk,
     input  wire sdcmd_in,       // the command line, as the card sees it
     output reg  sdcmd_drive = 0,    // 1: the card is driving the line
     output reg  sdcmd_out   = 1,    // what it drives
     output reg  sd_dat0     = 1     // the data line: 1 while nothing comes
 );
-    // The sector: byte n holds n.
-    reg [7:0] sector [0:511];
+    // The whole card: 128 sectors of 512 bytes. Its file has one byte on each
+    // line; a short file leaves the rest as the pattern set here.
+    reg [7:0] card [0:65535];
     integer n;
     initial begin
-        for (n = 0; n < 512; n = n + 1) sector[n] = n[7:0];
+        for (n = 0; n < 65536; n = n + 1) card[n] = n[7:0];
+        if (FILE != "") $readmemh(FILE, card);
     end
+    // The sector named by the last CMD17. The card is an SDHC card here, so
+    // the command's argument is the sector number itself.
+    reg [6:0] sector_index = 0;
 
     // Answering: the card drives the line for 48 bits, the start bit (0)
     // first. sd_reader reads the 39 that follow it. These are declared here,
@@ -92,11 +101,14 @@ module sdcard_model (
         input [12:0] i;
         reg [7:0] b;
         reg [2:0] k;
+        reg [8:0] at;
         begin
             if (i < 13'd8) begin
                 b = 8'hFE; k = i[2:0];
             end else if (i < 13'd4104) begin
-                b = sector[(i - 13'd8) >> 3]; k = (i - 13'd8) & 3'b111;
+                at = (i - 13'd8) >> 3;
+                b = card[{sector_index, at}];
+                k = (i - 13'd8) & 3'b111;
             end else begin
                 b = 8'hFF; k = i[2:0];
             end
@@ -132,7 +144,10 @@ module sdcard_model (
                 default: answer <= {1'b0, 1'b0, command, 32'h0, 7'h7F, 1'b1};
             endcase
             if (command != 6'd0) want_answer <= 1'b1;
-            if (command == 6'd17) quiet <= 8'd70;
+            if (command == 6'd17) begin
+                sector_index <= argument[6:0];
+                quiet <= 8'd70;
+            end
         end
         if (quiet != 0) begin
             quiet <= quiet - 8'd1;

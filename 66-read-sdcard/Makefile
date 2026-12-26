@@ -1,14 +1,19 @@
 # Chapter 66: reading the SD card. The circuit is the one from chapter 23, with
-# its keyboard and its monitor's console, and three addresses more: $8030 to
-# $8032, where the SD card reader of sdcard.v sits. The program of the board,
-# sdcard.s, reads the first sector of the card and writes its first ten bytes on
-# the screen.
+# its keyboard and its monitor's console, and four addresses more: $8030 to
+# $8033, where the SD card reader of sdcard.v sits. The program of the board,
+# sdcard.s, is the chapter 23 monitor with two commands more, LOAD, which reads
+# a file from Lee Davison's filesystem on the card into the RAM, and DIR (also
+# LS), which lists a directory. tools/mkfs.py makes a card image from host
+# files, and tools/lsfs.py lists one.
 #   make program         assemble sdcard.s: build/sdcard.bin, build/sdcard.lst, rom.hex
 #   make listing         show the listing of the assembler
-#   make test            run the fifteen test benches
+#   make test            run the test benches (and the filesystem tools' own tests)
 #   make test-sdcard     run one of them: alu, rom, ram, serial, queue, computer, sdcard,
 #                        frame, modes, arithmetic, branches, stack, interrupts, ports, board
 #                        (frame also writes the picture: build/frame.bmp)
+#   make test-mkfs       test tools/mkfs.py, the card image builder
+#   make test-lsfs       test tools/lsfs.py, the card image lister
+#   make test-tessel     load the 22,037-byte tessel.bin from chapter 65
 #   make board           build the circuit for the board
 #   make flash-board     send it to the board
 #   make keep-board      write it into the board's permanent memory instead
@@ -33,8 +38,9 @@ NAMES   = alu_operations.vh
 SD      = sdcard.v sd_reader.sv sdcmd_ctrl.sv
 CARD    = sdcard_model.v
 
-test: test-alu test-rom test-ram test-serial test-queue test-computer test-sdcard test-frame \
-      test-modes test-arithmetic test-branches test-stack test-interrupts test-ports test-board
+test: test-mkfs test-lsfs test-alu test-rom test-ram test-serial test-queue test-computer test-sdcard \
+      test-frame test-modes test-arithmetic test-branches test-stack test-interrupts \
+      test-ports test-board
 
 board: %: $(BUILD)/%.fs
 
@@ -54,7 +60,7 @@ $(BUILD)/%.bin: $(BUILD)/%.o memory.cfg
 
 # sdcard.s takes in the font, the console and the serial link: when one of
 # them changes, it is assembled again.
-$(BUILD)/sdcard.o: font.s console.s serial.s
+$(BUILD)/sdcard.o: font.s console.s serial.s keyboard.s typing.s layout-us.s filesys.s
 
 # Verilog reads its memories from text files: one byte on each line.
 rom.hex: $(BUILD)/sdcard.bin
@@ -92,6 +98,48 @@ $(BUILD)/rom.hex: rom.hex
 $(BUILD)/palette.hex: palette.hex
 	mkdir -p $(BUILD)
 	cp palette.hex $(BUILD)
+
+# Chapter 66: the card for the test benches, and the lines the Mac types.
+# /prog.bin writes $2A on the LEDs and returns: A9 2A (LDA #$2A), 8D 00 80
+# (STA $8000), 60 (RTS).
+$(BUILD)/prog.bin: Makefile
+	mkdir -p $(BUILD)
+	python3 -c 'open("$(BUILD)/prog.bin", "wb").write(bytes((0xA9, 0x2A, 0x8D, 0x00, 0x80, 0x60)))'
+
+$(BUILD)/card.hex: $(BUILD)/prog.bin tools/mkfs.py
+	python3 tools/mkfs.py $(BUILD)/card.img $(BUILD)/prog.bin --hex $@
+
+$(BUILD)/session.txt: Makefile
+	mkdir -p $(BUILD)
+	printf 'LOAD 0300 /prog.bin\nload 0300 /prog.bin\nLOAD 0300\nLOAD 0300 /PROG.BIN\nLOAD 0300 /missing.bin\nLOAD 0300 /\nDIR\nLS /\nDIR /prog.bin\nDIR /missing\nDIR x\n0300R\n' > $@
+
+$(BUILD)/board.txt: Makefile
+	mkdir -p $(BUILD)
+	printf 'LOAD 0300 /prog.bin\n0300R\n' > $@
+
+test-computer test-board: $(BUILD)/card.hex $(BUILD)/session.txt $(BUILD)/board.txt
+
+# Chapter 66: the real program from chapter 65, 22,037 bytes at $0300.
+TESSEL = ../65-write-and-run-c-code/build/tessel.bin
+
+$(BUILD)/tessel.hex: $(TESSEL) tools/mkfs.py
+	python3 tools/mkfs.py $(BUILD)/tessel.img $(TESSEL) --hex $@
+
+$(BUILD)/tessel.txt: Makefile
+	mkdir -p $(BUILD)
+	printf 'LOAD 0300 /tessel.bin\n' > $@
+
+test-tessel: $(BUILD)/tessel_tb.vvp $(BUILD)/tessel.hex $(BUILD)/tessel.txt $(BUILD)/rom.hex
+	cd $(BUILD) && vvp tessel_tb.vvp
+
+# The test benches that listen to a Mac need it, and the files it reads.
+$(BUILD)/computer_tb.vvp $(BUILD)/board_tb.vvp $(BUILD)/tessel_tb.vvp: mac.v
+
+test-mkfs: tools/test_mkfs.py tools/mkfs.py
+	python3 tools/test_mkfs.py
+
+test-lsfs: tools/test_lsfs.py tools/lsfs.py tools/mkfs.py
+	python3 tools/test_lsfs.py
 
 # Six more run programs of their own, modes.s, arithmetic.s, branches.s,
 # stack.s, interrupts.s and ports.s. Nothing else needs those programs, so
@@ -157,5 +205,5 @@ keep-%: $(BUILD)/%.fs
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: test board program listing clean
+.PHONY: test test-mkfs test-tessel board program listing clean
 .PRECIOUS: $(BUILD)/%_tb.vvp $(BUILD)/%.json $(BUILD)/%_pnr.json $(BUILD)/%.o $(BUILD)/%.bin

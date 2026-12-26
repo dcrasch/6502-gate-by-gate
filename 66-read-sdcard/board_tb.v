@@ -5,13 +5,13 @@
 // one cycle of the processor every two ticks of the pixel clock, the six pins
 // of the LEDs upside down (an LED is lit when its pin is LOW), button S2 on
 // NMI, button S1 the reset, the two pins of the serial link, where the Mac
-// listens on pin 69, and the six pins of the SD card socket, where a model of
+// types and listens, and the six pins of the SD card socket, where a model of
 // a card answers (sdcard_model.v).
 //
-// The program of the board, sdcard.s, brings the card up, reads the first ten
-// bytes of its first sector, and writes them on the screen and to the Mac.
-// The test bench checks the text on pin 69, that no step is late, and that S1
-// starts everything again: the colors painted again, and the title sent again.
+// The Mac types build/board.txt: it loads /prog.bin from the card and runs it.
+// The program writes $2A at $8000, so the LEDs show it. The test bench checks
+// the text on pin 69, the LEDs, that no step is late, and that S1 starts the
+// monitor again and sends the title again.
 `timescale 1ns/1ns
 module board_tb;
     reg        clk  = 0;
@@ -35,11 +35,23 @@ module board_tb;
     wire sdcmd_out;
     assign sd_cmd = sdcmd_drive ? sdcmd_out : 1'bz;
 
+    // The Mac: it types, and it listens on pin 69.
+    reg  go = 1;
+    wire done;
+    wire mac_rx;
+
+    mac #(.FILE("board.txt")) the_mac (
+        .go   (go),
+        .tx   (uart_tx),
+        .rx   (mac_rx),
+        .done (done)
+    );
+
     top dut (
         .clk         (clk),
         .btn1        (btn1),
         .btn2        (btn2),
-        .uart_rx     (1'b1),        // the Mac sends nothing
+        .uart_rx     (mac_rx),      // from the Mac, on pin 70
         .uart_tx     (uart_tx),
         .keyboard_rx (1'b1),        // pin 42, the keyboard's wire, at rest
         .sd_clk      (sd_clk),
@@ -60,7 +72,7 @@ module board_tb;
     defparam dut.our_computer.SD_CLK_DIV = 3'd0;
     defparam dut.our_computer.SD_SIMULATE = 1;
 
-    sdcard_model card (
+    sdcard_model #(.FILE("card.hex")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -78,51 +90,6 @@ module board_tb;
         for (n = 0; n < 8192; n = n + 1) dut.our_computer.the_bitmap.cells[n] = 8'h00;
         for (n = 0; n < 1024; n = n + 1) dut.our_computer.the_colors.cells[n] = 8'h00;
     end
-
-    // The Mac listens on pin 69, as in computer_tb.
-    localparam BIT = 8760;
-    reg [7:0] heard [0:8191];
-    integer   count  = 0;
-    integer   broken = 0;
-    reg [7:0] byte_heard;
-    integer   k;
-    initial begin
-        forever begin
-            @(negedge uart_tx);
-            #(BIT / 2);
-            if (uart_tx == 0) begin
-                for (k = 0; k < 8; k = k + 1) begin
-                    #(BIT);
-                    byte_heard[k] = uart_tx;
-                end
-                #(BIT);
-                if (uart_tx !== 1) broken = broken + 1;
-                heard[count] = byte_heard;
-                count = count + 1;
-            end
-        end
-    end
-
-    // The text the program writes.
-    reg [7:0] text [0:127];
-    integer   length = 0;
-    task put_text;
-        input [8 * 40 - 1:0] words;
-        integer j;
-        begin
-            for (j = 39; j >= 0; j = j - 1)
-                if (words[8 * j +: 8] != 0) begin
-                    text[length] = words[8 * j +: 8];
-                    length = length + 1;
-                end
-        end
-    endtask
-    task put_crlf;
-        begin
-            text[length] = 13; length = length + 1;
-            text[length] = 10; length = length + 1;
-        end
-    endtask
 
     // What the test bench watches, inside the board: the pixel clock, the
     // steps of the timer, and the bus of the computer.
@@ -152,51 +119,63 @@ module board_tb;
             painted = painted + 1;
     end
 
+    // Does the Mac hear this text, anywhere from a place in heard on?
+    function heard_text;
+        input integer from;
+        input [8 * 40 - 1:0] wanted;
+        input integer size;
+        integer p, q, same;
+        begin
+            heard_text = 0;
+            for (p = from; p + size <= the_mac.count && !heard_text; p = p + 1) begin
+                same = 1;
+                for (q = 0; q < size; q = q + 1)
+                    if (the_mac.heard[p + q] !== wanted[8 * (size - 1 - q) +: 8]) same = 0;
+                if (same) heard_text = 1;
+            end
+        end
+    endfunction
+
+    integer j, checks_wrong;
     integer painted_before;
     integer heard_before;
-    integer j, wrong_text, checks_wrong;
 
     initial begin
-        put_text("Our Own 6502, Gate by Gate");
-        put_crlf;
-        put_text("Chapter 66: Reading the SD Card");
-        put_crlf;
-        put_crlf;
-        put_text("First sector: ");
-        put_text("00 01 02 03 04 05 06 07 08 09");
-        put_crlf;
+        wait (done);
+        #(1_000_000);
 
-        // The first run: wait until the Mac has heard the whole text.
-        wait (count >= length);
-        #(2000 * 40);
         checks_wrong = 0;
-        wrong_text = 0;
-        for (j = 0; j < length; j = j + 1)
-            if (j >= count || heard[j] !== text[j]) wrong_text = wrong_text + 1;
-        $display("tick %8d: the Mac heard %0d bytes on pin 69, %0d expected, %0d different",
-                 ticks, count, length, wrong_text);
-        if (count < length || wrong_text != 0) checks_wrong = checks_wrong + 1;
-        $display("the LEDs show %b on their pins (the card kind 3, upside down)", led);
-        if (led !== 6'b111100) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"Our Own 6502, Gate by Gate", 8'd13, 8'd10}, 28);
+        $display("tick %8d: the title is on pin 69: %0s", ticks, j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
 
-        // S1 held: everything freezes. Let go: sdcard.s starts again.
+        j = heard_text(0, {"LOAD 0300 /prog.bin", 8'd13, 8'd10, "LOADED 0006", 8'd13, 8'd10}, 34);
+        $display("the monitor loads /prog.bin from the card and says LOADED 0006: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+
+        $display("the LEDs show %b on their pins ($2A, upside down)", led);
+        if (led !== ~6'h2A) checks_wrong = checks_wrong + 1;
+
+        $display("%0d lines typed, %0d answers late; %0d bytes heard, %0d without their stop bit",
+                 the_mac.lines, the_mac.late, the_mac.count, the_mac.broken);
+        if (the_mac.late != 0 || the_mac.broken != 0) checks_wrong = checks_wrong + 1;
+
+        // S1 held: everything freezes. Let go: the monitor starts again.
         #(100 * 40);
         btn1 = 1;
         $display("tick %8d: S1 held", ticks);
         #(2000 * 40);
         painted_before = painted;
-        heard_before = count;
+        heard_before = the_mac.count;
         btn1 = 0;
         $display("tick %8d: S1 let go", ticks);
 
-        wait (count >= heard_before + length || ticks > 19_500_000);
+        wait (the_mac.count >= heard_before + 28 || ticks > 19_500_000);
         #(2000 * 40);
-        wrong_text = 0;
-        for (j = 0; j < length; j = j + 1)
-            if (heard_before + j >= count || heard[heard_before + j] !== text[j]) wrong_text = wrong_text + 1;
-        $display("tick %8d: after S1 the Mac heard %0d bytes, the title again is %0d; %0d different",
-                 ticks, count - heard_before, length, wrong_text);
-        if (count - heard_before < length || wrong_text != 0) checks_wrong = checks_wrong + 1;
+        j = heard_text(heard_before, {"Our Own 6502, Gate by Gate", 8'd13, 8'd10}, 28);
+        $display("tick %8d: after S1 the Mac heard %0d bytes, and the title again: %0s",
+                 ticks, the_mac.count - heard_before, j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
         if (painted == painted_before) begin
             $display("wrong: after S1 the colors are not painted again");
             checks_wrong = checks_wrong + 1;
@@ -205,13 +184,9 @@ module board_tb;
             $display("wrong: %0d steps did not come two ticks after the one before", gaps);
             checks_wrong = checks_wrong + 1;
         end
-        if (broken != 0) begin
-            $display("wrong: the Mac heard %0d bytes without their stop bit", broken);
-            checks_wrong = checks_wrong + 1;
-        end
 
         if (checks_wrong == 0) begin
-            $display("PASS: board, one cycle every two ticks of the pixel clock; the SD card on its six pins; every byte to the Mac through pin 69; S1 starts everything again");
+            $display("PASS: board, one cycle every two ticks of the pixel clock; the SD card on its six pins; the program loaded from it; every byte to the Mac through pin 69; S1 starts everything again");
             $finish;
         end else begin
             $display("FAIL: board, %0d check(s) wrong", checks_wrong);

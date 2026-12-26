@@ -8,8 +8,10 @@
 //   $8031  read: the state of the card: bit 7 at 1, a byte waits to be read;
 //                bit 6 at 1, the card is being read; bits 1 and 0, the kind of
 //                card: 0 unknown or none, 1 SDv1, 2 SDv2, 3 SDHCv2
-//   $8032  write: start reading sector 0. Any byte does; the card must be
-//                ready first, which the state tells
+//   $8032  write: start reading the selected sector. Any byte does; the card
+//                must be ready first, which the state tells
+//   $8033  write: select a sector for the next read, 0 to 255. Reset selects
+//                sector 0, the first sector of the card
 //
 // The reader is sd_reader.sv, from the SD card project of WangXuan95 (see the
 // README): it brings the card up and, told a sector, hands its 512 bytes out
@@ -17,9 +19,8 @@
 // the processor may read them at its own speed, as the keyboard's bytes wait
 // in a queue.
 //
-// The card is one sector wide for now: the sector number is fixed at 0, the
-// first sector of the card. Reading other sectors, and writing them, comes
-// next.
+// Our filesystem images are at most 64 kilobytes, 128 sectors, so one byte
+// of sector number is enough.
 
 module sdcard #(
     // For the board: 25.2 MHz asks for CLK_DIV = 1, and the card is real.
@@ -35,6 +36,7 @@ module sdcard #(
     input  wire        data_selected,   // $8030
     input  wire        status_selected, // $8031
     input  wire        start_selected,  // $8032
+    input  wire        sector_selected, // $8033
     input  wire        write,           // 1: it is writing
     input  wire [7:0]  data_out,        // what it writes
     output wire [7:0]  data_in,         // what it reads
@@ -61,6 +63,7 @@ module sdcard #(
     wire [1:0] card_type;
     wire [3:0] card_state;
     reg        want = 0;
+    reg [7:0]  sector = 0;      // the sector that the next read will ask for
 
     sd_reader #(.CLK_DIV(CLK_DIV), .SIMULATE(SIMULATE)) reader (
         .rstn      (~reset),
@@ -71,7 +74,7 @@ module sdcard #(
         .card_stat (card_state),
         .card_type (card_type),
         .rstart    (want),
-        .rsector   (32'd0),     // the first sector of the card
+        .rsector   ({24'd0, sector}),   // the selected sector of the card
         .rbusy     (card_busy),
         .rdone     (read_done),
         .outen     (out_valid),
@@ -99,12 +102,16 @@ module sdcard #(
 
     always @(posedge clk) begin
         if (reset) begin
-            want  <= 1'b0;
-            at    <= 10'd0;
+            want   <= 1'b0;
+            sector <= 8'd0;
+            at     <= 10'd0;
             filled <= 1'b0;
         end else begin
+            if (step & write & sector_selected) begin
+                sector <= data_out; // for the next read
+            end
             if (step & write & start_selected) begin
-                want   <= 1'b1;     // a sector is asked for
+                want   <= 1'b1;     // the selected sector is asked for
                 at     <= 10'd0;
                 filled <= 1'b0;
             end else if (read_done) begin

@@ -1,16 +1,24 @@
-// Chapter 66, test bench for the whole computer, with sdcard.s in the ROM, a
-// model of an SD card on the card's pins (sdcard_model.v), and the Mac of
-// chapter 19 listening on the serial link. Nobody types on the keyboard here.
+// Chapter 66, test bench for the whole computer: the monitor, the SD card
+// reader, and a model of a card holding a filesystem (sdcard_model.v) built by
+// tools/mkfs.py. The Mac of chapter 23 types build/session.txt, one key at a
+// time, and listens.
 //
-// The card's first sector holds 0, 1, 2 ... 255, then again; sdcard.s brings
-// the card up, reads the first ten bytes of that sector, and writes them on
-// the screen, two hexadecimal digits each. The test bench checks:
-//   - the card was brought up, and its kind is 3 (SDHCv2), on the LEDs;
-//   - the program read the ten bytes, one read of $8030 for each, and asked
-//     for the sector once, with one write at $8032;
-//   - the Mac heard exactly the text the program writes;
-//   - read cell by cell as an eye would, the screen shows that text, with the
-//     font of the ROM, as the console writes it.
+// The card holds /prog.bin, six bytes of a program at $0300: A9 2A (LDA #$2A),
+// 8D 00 80 (STA $8000), 60 (RTS). The session loads it twice, the second time
+// with the command in small letters, tries a LOAD without a path, tries the
+// same name in capitals, which the filesystem does not know, tries a name that
+// is not there, tries a directory, and then runs the program.
+//
+// The test bench checks:
+//   - every line the monitor echoes, and every answer, came back on the link;
+//   - the command may be in either case, and is typed back in capitals;
+//   - the path keeps its case: /prog.bin loads, /PROG.BIN does not;
+//   - the answers are LOADED 0006 twice, ? once, ? Not found (twice) and
+//     ? Directory;
+//   - DIR and LS list the root, and a file is not a directory;
+//   - the six bytes are at $0300, and nowhere else changed;
+//   - 0300R runs them: the LEDs show $2A;
+//   - read cell by cell, the screen shows all that the Mac heard.
 `timescale 1ns/1ns
 module computer_tb;
     reg         clk   = 0;
@@ -22,15 +30,15 @@ module computer_tb;
     wire        write;
     wire        rx;
     wire        tx;
+    reg         go    = 1;      // the Mac may begin: it waits for the first prompt
+    wire        done;
 
     timer #(.PERIOD(2)) step_timer (
         .clk   (clk),
         .pulse (step)
     );
 
-    // The card's pins, and the model of a card on them. The model drives the
-    // command line only while it answers; the rest of the time the computer
-    // does, as on the board.
+    // The card's pins, and the model of a card on them.
     wire sd_clk;
     wire sd_cmd;
     wire sd_dat0;
@@ -41,8 +49,6 @@ module computer_tb;
     wire sdcmd_out;
     assign sd_cmd = sdcmd_drive ? sdcmd_out : 1'bz;
 
-    // CLK_DIV = 0 and SIMULATE = 1: the card comes up in a moment of
-    // simulation instead of a second of real time.
     computer #(.SD_CLK_DIV(3'd0), .SD_SIMULATE(1)) dut (
         .clk            (clk),
         .reset          (1'b0),
@@ -69,7 +75,7 @@ module computer_tb;
         .sd_dat3        (sd_dat3)
     );
 
-    sdcard_model card (
+    sdcard_model #(.FILE("card.hex")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -77,34 +83,16 @@ module computer_tb;
         .sd_dat0    (sd_dat0)
     );
 
+    mac the_mac (
+        .go   (go),
+        .tx   (tx),
+        .rx   (rx),
+        .done (done)
+    );
+
     // One tick every 40 ns, as for the pixel clock: the Mac's bits are timed
-    // in nanoseconds. The Mac only listens: the program sends it what it
-    // writes on the screen.
+    // in nanoseconds. The Mac sends and hears at 230,400 bits a second.
     always #20 clk = ~clk;
-
-    localparam BIT = 8760;      // 219 ticks of the 40 ns clock for one bit, as the transmitter
-    reg [7:0] heard [0:8191];
-    integer   count  = 0;
-    integer   broken = 0;
-    reg [7:0] byte_heard;
-    integer   k;
-
-    initial begin
-        forever begin
-            @(negedge tx);
-            #(BIT / 2);
-            if (tx == 0) begin
-                for (k = 0; k < 8; k = k + 1) begin
-                    #(BIT);
-                    byte_heard[k] = tx;
-                end
-                #(BIT);
-                if (tx !== 1) broken = broken + 1;
-                heard[count] = byte_heard;
-                count = count + 1;
-            end
-        end
-    end
 
     // In the chip the memories start at zero; in the simulator they start
     // unknown. The test bench does what the chip does.
@@ -122,7 +110,7 @@ module computer_tb;
         font = dut.the_rom.cells[8 * (code - 32) + line];
     endfunction
 
-    // The test bench's screen, as in chapters 18 to 20: a code for each cell.
+    // The test bench's screen, as in chapters 18 to 23: a code for each cell.
     reg [7:0] screen [0:999];
     integer   col = 0;
     integer   row = 0;
@@ -146,6 +134,9 @@ module computer_tb;
                 col = 0;
             end else if (code == 10) begin
                 down;
+            end else if (code == 8) begin
+                if (col > 0) col = col - 1;
+                else if (row > 0) begin row = row - 1; col = 39; end
             end else if (code >= 32 && code <= 126) begin
                 screen[row * 40 + col] = code;
                 col = col + 1;
@@ -186,107 +177,158 @@ module computer_tb;
         end
     endtask
 
-    // The text the program writes: the title, then the first ten bytes of the
-    // card's first sector, two hexadecimal digits each, a space between.
-    reg [7:0] text [0:127];
-    integer   length = 0;
-    task put_text;
-        input [8 * 40 - 1:0] words;
-        integer j;
+    // Does the Mac hear this text, anywhere from a place in heard on? The
+    // answer is where it begins, plus one; zero means it is not there.
+    function integer heard_text;
+        input integer from;
+        input [8 * 40 - 1:0] wanted;    // the text, at the right, zeros on its left
+        input integer size;
+        integer p, q, same;
         begin
-            for (j = 39; j >= 0; j = j - 1)
-                if (words[8 * j +: 8] != 0) begin
-                    text[length] = words[8 * j +: 8];
-                    length = length + 1;
-                end
+            heard_text = 0;
+            for (p = from; p + size <= the_mac.count && heard_text == 0; p = p + 1) begin
+                same = 1;
+                for (q = 0; q < size; q = q + 1)
+                    if (the_mac.heard[p + q] !== wanted[8 * (size - 1 - q) +: 8]) same = 0;
+                if (same) heard_text = p + 1;
+            end
         end
-    endtask
+    endfunction
 
-    // Counters on the bus: how the program used the card's three addresses.
-    integer reads_data  = 0;    // reads of $8030: one for each byte taken
-    integer writes_start = 0;   // writes at $8032: one, asking for the sector
-    integer cycle       = 0;
-    integer errors      = 0;
+    localparam LIMIT = 20_000_000;
+
+    integer cycle = 0;
+    integer errors = 0;
+    integer k, j, checks_wrong;
+    integer stray_writes = 0;
+    integer first_stray = -1;
+    reg     finished = 0;
 
     always @(posedge clk) begin
-        if (step) begin
+        if (step && !finished) begin
             cycle = cycle + 1;
-            if (!write && address == 16'h8030) reads_data = reads_data + 1;
-            if (write && address == 16'h8032) writes_start = writes_start + 1;
+            if (write) begin
+                // The monitor writes its page zero, the stack, its line, the
+                // program's RAM, the LEDs, the serial link, the colors and the
+                // bitmap. Nothing else is memory.
+                if (!((address <= 16'h002A) ||
+                      (address >= 16'h00E0 && address <= 16'h00FF) ||
+                      (address >= 16'h0100 && address <= 16'h01FF) ||
+                      (address >= 16'h0200 && address <= 16'h027F) ||
+                      (address >= 16'h0300 && address <= 16'h7FFF) ||
+                      address == 16'h8000 || address == 16'h8010 ||
+                      address == 16'h8032 || address == 16'h8033 ||
+                      address[15:10] == 6'b100111 ||
+                      address[15:13] == 3'b101)) begin
+                    if (first_stray < 0) first_stray = address;
+                    stray_writes = stray_writes + 1;
+                end
+            end
         end
     end
 
-    localparam LIMIT = 2_000_000;
-
-    integer checks_wrong;
-    integer j;
     initial begin
-        // What the program should write, byte for byte.
-        put_text("Our Own 6502, Gate by Gate");
-        text[length] = 13; length = length + 1;
-        text[length] = 10; length = length + 1;
-        put_text("Chapter 66: Reading the SD Card");
-        text[length] = 13; length = length + 1;
-        text[length] = 10; length = length + 1;
-        text[length] = 13; length = length + 1;
-        text[length] = 10; length = length + 1;
-        put_text("First sector: ");
-        put_text("00 01 02 03 04 05 06 07 08 09");
-        text[length] = 13; length = length + 1;
-        text[length] = 10; length = length + 1;
+        wait (done);
+        #(1_000_000);       // a millisecond: no cursor yet
+        finished = 1;
 
-        // Wait until the Mac has heard the whole text, or the limit.
-        wait (count >= length || cycle == LIMIT);
-        #(1000);        // the last letter reaches the screen a moment later
-        $display("cycle %8d: the Mac heard %0d bytes, %0d expected", cycle, count, length);
+        $display("what the Mac heard, from the start (%0d bytes):", the_mac.count);
+        $write("    |");
+        for (k = 0; k < the_mac.count; k = k + 1) begin
+            if (the_mac.heard[k] == 10) $write("\n    |");
+            else if (the_mac.heard[k] != 13) $write("%c", the_mac.heard[k]);
+        end
+        $display("");
 
         checks_wrong = 0;
-        if (count != length) begin
-            $display("wrong: the Mac heard %0d bytes, expected %0d", count, length);
+        j = heard_text(0, {"Our Own 6502, Gate by Gate", 8'd13, 8'd10}, 28);
+        $display("the title is on the link: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"LOAD 0300 /prog.bin", 8'd13, 8'd10, "LOADED 0006", 8'd13, 8'd10}, 34);
+        $display("the monitor loads /prog.bin and says LOADED 0006, the path in small letters as typed: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        k = heard_text(j + 33, {"LOAD 0300 /prog.bin", 8'd13, 8'd10, "LOADED 0006", 8'd13, 8'd10}, 34);
+        $display("the command in small letters is accepted, and typed back in capitals: %0s", k ? "yes" : "NO");
+        if (!k) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"LOAD 0300", 8'd13, 8'd10, "?", 8'd13, 8'd10}, 14);
+        $display("a LOAD without a path is a mistake: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"LOAD 0300 /PROG.BIN", 8'd13, 8'd10, "? Not found", 8'd13, 8'd10}, 34);
+        $display("the same name in capitals is not found, and is echoed in capitals: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"LOAD 0300 /missing.bin", 8'd13, 8'd10, "? Not found", 8'd13, 8'd10}, 37);
+        $display("a name that is not there says ? Not found: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"LOAD 0300 /", 8'd13, 8'd10, "? Directory", 8'd13, 8'd10}, 26);
+        $display("the root, a directory, says ? Directory: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"DIR", 8'd13, 8'd10, "prog.bin 0006", 8'd13, 8'd10}, 20);
+        $display("DIR with no path lists the root: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"LS /", 8'd13, 8'd10, "prog.bin 0006", 8'd13, 8'd10}, 21);
+        $display("LS, the other name, lists it too: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"DIR /prog.bin", 8'd13, 8'd10, "? Not a directory", 8'd13, 8'd10}, 34);
+        $display("DIR on a file says ? Not a directory: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"DIR /missing", 8'd13, 8'd10, "? Not found", 8'd13, 8'd10}, 27);
+        $display("DIR on a name that is not there says ? Not found: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"DIR X", 8'd13, 8'd10, "?", 8'd13, 8'd10}, 10);
+        $display("DIR without a slash is a mistake: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"0300R", 8'd13, 8'd10}, 7) && heard_text(0, "*", 1);
+        $display("0300R runs the program and the prompt comes back: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
+
+        if (dut.the_ram.cells[16'h0300] !== 8'hA9 ||
+            dut.the_ram.cells[16'h0301] !== 8'h2A ||
+            dut.the_ram.cells[16'h0302] !== 8'h8D ||
+            dut.the_ram.cells[16'h0303] !== 8'h00 ||
+            dut.the_ram.cells[16'h0304] !== 8'h80 ||
+            dut.the_ram.cells[16'h0305] !== 8'h60) begin
+            $display("wrong: the six bytes of /prog.bin are not at $0300");
             checks_wrong = checks_wrong + 1;
         end
-        j = 0;
-        for (k = 0; k < length && k < count; k = k + 1)
-            if (heard[k] !== text[k]) j = j + 1;
-        $display("the Mac heard the text the program writes: %0s", j ? "NO" : "yes");
-        if (j) checks_wrong = checks_wrong + 1;
-        if (broken != 0) begin
-            $display("wrong: the Mac heard %0d bytes without their stop bit", broken);
-            checks_wrong = checks_wrong + 1;
-        end
+        j = 1;
+        for (k = 16'h0306; k < 16'h8000; k = k + 1)
+            if (dut.the_ram.cells[k] !== 8'h00) j = 0;
+        $display("the RAM after the program's six bytes is still zero: %0s", j ? "yes" : "NO");
+        if (!j) checks_wrong = checks_wrong + 1;
 
-        $display("reads of $8030: %0d (one for each of the ten bytes); writes at $8032: %0d",
-                 reads_data, writes_start);
-        if (reads_data != 10 || writes_start != 1) checks_wrong = checks_wrong + 1;
+        $display("after 0300R, the LEDs show %0d ($2A in six bits)", leds);
+        if (leds !== 6'h2A) checks_wrong = checks_wrong + 1;
 
-        $display("the LEDs show %0d, the kind of card (3 is SDHCv2)", leds);
-        if (leds !== 3) checks_wrong = checks_wrong + 1;
-
-        // The screen, cell by cell.
         for (k = 0; k < 1000; k = k + 1) screen[k] = 32;
         col = 0;
         row = 0;
-        for (k = 0; k < length; k = k + 1) put(text[k]);
+        for (k = 0; k < the_mac.count; k = k + 1) put(the_mac.heard[k]);
         $display("cycle %8d: the screen at the end:", cycle);
         read_screen;
-        $display("    %0d cells of 1,000 differ from the screen expected from the text", wrong_cells);
+        $display("    %0d cells of 1,000 differ from the screen expected from what the Mac heard", wrong_cells);
 
-        if (checks_wrong != 0 || wrong_cells != 0)
+        $display("%0d lines typed, %0d answers late; %0d bytes heard, %0d without their stop bit; %0d writes where nothing should be written",
+                 the_mac.lines, the_mac.late, the_mac.count, the_mac.broken, stray_writes);
+        if (first_stray >= 0) $display("    the first at $%h", first_stray[15:0]);
+        if (checks_wrong != 0 || wrong_cells != 0 || the_mac.late != 0 ||
+            the_mac.broken != 0 || stray_writes != 0)
             errors = errors + 1;
+
         if (errors == 0)
-            $display("PASS: computer, the SD card came up, sdcard.s read the first ten bytes of its first sector, and the screen shows them");
+            $display("PASS: computer, the monitor loaded /prog.bin, listed the card with DIR and LS, kept the case of names, refused a directory, and ran the program");
         else
             $display("FAIL: computer, %0d check(s) wrong", errors);
         $finish;
     end
 
     initial begin
-        wait (cycle == LIMIT && count < length);
-        $display("FAIL: computer, not finished after %0d cycles; the Mac heard %0d bytes:", LIMIT, count);
+        wait (cycle == LIMIT);
+        $display("FAIL: computer, not finished after %0d cycles (the Mac had typed %0d lines); it heard:",
+                 LIMIT, the_mac.lines);
         $write("    |");
-        for (k = 0; k < count; k = k + 1) begin
-            if (heard[k] == 10) $write("\n    |");
-            else if (heard[k] != 13) $write("%c", heard[k]);
+        for (k = 0; k < the_mac.count; k = k + 1) begin
+            if (the_mac.heard[k] == 10) $write("\n    |");
+            else if (the_mac.heard[k] != 13) $write("%c", the_mac.heard[k]);
         end
         $display("");
         $finish;

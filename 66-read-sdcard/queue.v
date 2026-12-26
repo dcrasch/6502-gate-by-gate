@@ -1,4 +1,6 @@
-// Chapter 23 uses the queue from chapter 21. This file is a copy of it, unchanged.
+// Chapter 66 uses the queue from chapter 21 with one input more: reset empties
+// it, so that no byte from before S1 waits after the monitor starts again.
+// Chapter 23 used it unchanged.
 // Chapter 21: a queue of bytes. Bytes go in at one end, when they arrive,
 // and leave at the other, when the processor takes them, in the order they
 // came: first in, first out. It is a memory of 256 bytes and two counters.
@@ -11,6 +13,7 @@
 // place always stays empty, so that full and empty look different.
 module queue (
     input  wire       clk,
+    input  wire       reset,            // 1: empty, as at the reset of the computer
     input  wire       put,              // 1 during one tick: data goes in at the end
     input  wire [7:0] data,
     input  wire       take,             // 1 during one tick: the first byte leaves
@@ -22,14 +25,20 @@ module queue (
     reg [7:0] out = 0;                  // where the first byte waits
 
     always @(posedge clk) begin
-        if (put && in + 8'd1 != out) begin
-            bytes[in] <= data;
-            in <= in + 1;
+        if (reset) begin
+            in    <= 0;
+            out   <= 0;
+            first <= 0;
+        end else begin
+            if (put && in + 8'd1 != out) begin
+                bytes[in] <= data;
+                in <= in + 1;
+            end
+            if (take && ready) begin
+                out <= out + 1;
+            end
+            first <= bytes[out];
         end
-        if (take && ready) begin
-            out <= out + 1;
-        end
-        first <= bytes[out];
     end
 
     assign ready = (in != out);

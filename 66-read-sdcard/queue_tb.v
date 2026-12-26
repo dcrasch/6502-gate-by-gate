@@ -1,4 +1,6 @@
-// Chapter 23 uses the queue_tb from chapter 21. This file is a copy of it, unchanged.
+// Chapter 66 uses the queue_tb from chapter 21, with the queue's reset held at
+// 0: the reset is chapter 66's, and the other checks are unchanged.
+// Chapter 23 used it unchanged.
 // Chapter 21, test bench for the queue, alone. A list of its own keeps what
 // the queue should hold, in order; after every tick the two must agree.
 //   1. 255 bytes go in, one tick apart, and then one more: the queue is full,
@@ -17,6 +19,7 @@ module queue_tb;
 
     queue the_queue (
         .clk   (clk),
+        .reset (1'b0),
         .put   (put),
         .data  (data),
         .take  (take),

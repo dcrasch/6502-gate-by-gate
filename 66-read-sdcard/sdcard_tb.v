@@ -1,7 +1,8 @@
 // Chapter 66, test bench for the SD card: sdcard.v and its model of a card.
-// It starts the reading of sector 0, waits for the card to come up and for the
-// sector to arrive, and then reads all 512 bytes and checks them: the model's
-// first sector holds 0, 1, 2 ... 255, 0, 1 ...
+// It selects a sector at $8033, starts the reading of it at $8032, waits for
+// the card to come up and for the sector to arrive, and then reads all 512
+// bytes and checks them. Without a file of its own the model holds 0, 1, 2 ...
+// 255, then again, through all 128 sectors: byte n of the card holds n.
 `timescale 1ns/1ns
 module sdcard_tb;
     reg clk = 0;
@@ -13,6 +14,7 @@ module sdcard_tb;
     reg       data_sel   = 0;
     reg       status_sel = 0;
     reg       start_sel  = 0;
+    reg       sector_sel = 0;
     reg       write      = 0;
     reg [7:0] data_out   = 0;
     wire [7:0] data_in;
@@ -31,6 +33,7 @@ module sdcard_tb;
         .data_selected  (data_sel),
         .status_selected(status_sel),
         .start_selected (start_sel),
+        .sector_selected(sector_sel),
         .write          (write),
         .data_out       (data_out),
         .data_in        (data_in),
@@ -70,7 +73,19 @@ module sdcard_tb;
         end
     endtask
 
-    // Writing $8032: start reading sector 0.
+    // Writing $8033: choose the sector for the next read.
+    task choose_sector;
+        input [7:0] number;
+        begin
+            @(negedge clk);
+            sector_sel = 1'b1; write = 1'b1; data_out = number;
+            @(posedge clk);
+            @(negedge clk);
+            sector_sel = 1'b0; write = 1'b0;
+        end
+    endtask
+
+    // Writing $8032: start reading the chosen sector.
     task start_read;
         begin
             @(negedge clk);
@@ -81,57 +96,70 @@ module sdcard_tb;
         end
     endtask
 
-    integer   i;
-    integer   errors = 0;
-    integer   polls;
-    reg [7:0] status;
-    reg [7:0] byte_read;
+    integer errors = 0;
+
+    // A sector: choose it, start it, wait for it. Then read and check its 512
+    // bytes. The model's card holds n in byte n, so sector s begins at s*512.
+    task check_sector;
+        input [7:0] number;
+        integer     i;
+        integer     polls;
+        reg [7:0]   status;
+        reg [7:0]   byte_read;
+        reg [7:0]   expected;
+        begin
+            choose_sector(number);
+            start_read;
+            polls = 0;
+            read_reg(2'd1, status);
+            while (!status[7] && polls < 5000000) begin
+                polls = polls + 1;
+                read_reg(2'd1, status);
+            end
+            $display("sector %0d: after %0d polls, the state is %b, the card type %0d",
+                     number, polls, status, status[1:0]);
+            if (!status[7]) begin
+                $display("FAIL: sdcard, sector %0d never arrived", number);
+                errors = errors + 1;
+            end else if (status[1:0] !== 2'd3) begin
+                $display("FAIL: sdcard, the card type is %0d, not 3 (SDHCv2)",
+                         status[1:0]);
+                errors = errors + 1;
+            end else begin
+                for (i = 0; i < 512; i = i + 1) begin
+                    read_reg(2'd0, byte_read);
+                    expected = (number * 512 + i) & 8'hFF;
+                    if (byte_read !== expected) begin
+                        if (errors < 6)
+                            $display("FAIL: sector %0d byte %0d is %02X, not %02X",
+                                     number, i, byte_read, expected);
+                        errors = errors + 1;
+                    end
+                end
+            end
+        end
+    endtask
 
     initial begin
         reset = 1'b1;
         #40 reset = 1'b0;
 
-        start_read;
-
-        // Wait for the card to come up and the sector to arrive.
-        polls = 0;
-        read_reg(2'd1, status);
-        while (!status[7] && polls < 5000000) begin
-            polls = polls + 1;
-            read_reg(2'd1, status);
-        end
-        $display("after %0d polls, the state is %b, the card type %0d",
-                 polls, status, status[1:0]);
-
-        if (!status[7]) begin
-            $display("FAIL: sdcard, the sector never arrived");
-            errors = errors + 1;
-        end else begin
-            if (status[1:0] !== 2'd3) begin
-                $display("FAIL: sdcard, the card type is %0d, not 3 (SDHCv2)",
-                         status[1:0]);
-                errors = errors + 1;
-            end
-            for (i = 0; i < 512; i = i + 1) begin
-                read_reg(2'd0, byte_read);
-                if (byte_read !== i[7:0]) begin
-                    if (errors < 6)
-                        $display("FAIL: byte %0d is %02X, not %02X",
-                                 i, byte_read, i[7:0]);
-                    errors = errors + 1;
-                end
-            end
-        end
+        // The first sector, then one in the middle, then the last of the 64
+        // kilobytes. Reading the last takes the card to its end.
+        check_sector(8'd0);
+        check_sector(8'd1);
+        check_sector(8'd7);
+        check_sector(8'd127);
 
         if (errors == 0)
-            $display("PASS: sdcard read all 512 bytes of sector 0");
+            $display("PASS: sdcard selected and read all 512 bytes of sectors 0, 1, 7 and 127");
         else
             $display("FAIL: sdcard, %0d check(s) wrong", errors);
         $finish;
     end
 
     initial begin
-        #50000000;
+        #500000000;
         $display("FAIL: sdcard, not finished");
         $finish;
     end

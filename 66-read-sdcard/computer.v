@@ -1,6 +1,6 @@
 // Chapter 66: the computer from chapter 23, with an SD card reader. The board
 // has a socket for a microSD card, and the reader below talks to it; this file
-// gives the processor three more addresses, $8030 to $8032, and passes the
+// gives the processor four more addresses, $8030 to $8033, and passes the
 // card's pins through. The rest is chapter 23's.
 //
 // Chapter 21: the computer from chapter 19, with a keyboard. A USB keyboard
@@ -10,10 +10,10 @@
 //
 //   $0000-$7FFF   the RAM: 32,768 bytes
 //   $8000         the six LEDs
-//   $8010         the serial link: read, the byte that has arrived; write,
-//                 a byte to send
-//   $8011         the state of the link: bit 7 at 1, a byte has arrived and
-//                 waits to be read; bit 6 at 1, a byte is still going out
+//   $8010         the serial link: read, the first byte that has arrived;
+//                 write, a byte to send
+//   $8011         the state of the link: bit 7 at 1, a byte waits to be read;
+//                 bit 6 at 1, a byte is still going out
 //   $8020         the keyboard: read, the first byte in the queue; reading
 //                 takes it
 //   $8021         the state of the queue: bit 7 at 1, at least one byte waits
@@ -22,7 +22,8 @@
 //   $8031         the state of the card: bit 7 at 1, a byte waits to be read;
 //                 bit 6 at 1, the card is being read; bits 1 and 0, the kind
 //                 of card
-//   $8032         the SD card: write, start reading sector 0
+//   $8032         the SD card: write, start reading the selected sector
+//   $8033         the SD card: write, select a sector for the next read
 //   $9C00-$9FFF   the colors: 1,024 bytes. The display shows the first
 //                 1,000, one for each cell of 8 x 8 pixels
 //   $A000-$BFFF   the bitmap: 8,192 bytes. The display shows the first
@@ -93,6 +94,7 @@ module computer #(
     wire sd_data_selected;
     wire sd_status_selected;
     wire sd_start_selected;
+    wire sd_sector_selected;
     assign ram_selected    = (address[15] == 1'b0);          // $0000-$7FFF
     assign rom_selected    = (address[15:14] == 2'b11);      // $C000-$FFFF
     assign leds_selected   = (address == 16'h8000);          // one address, all sixteen bits
@@ -105,6 +107,7 @@ module computer #(
     assign sd_data_selected   = (address == 16'h8030);       // chapter 66
     assign sd_status_selected = (address == 16'h8031);
     assign sd_start_selected  = (address == 16'h8032);
+    assign sd_sector_selected = (address == 16'h8033);
 
     // All four memories see the low bits of every address, and all four
     // answer. They do not know whether they were meant.
@@ -182,18 +185,21 @@ module computer #(
         .busy (sending)
     );
 
-    // A byte has arrived, and the processor has not read it yet. Reading
-    // $8010 takes it. If arrived comes at the very tick of a read, it wins:
-    // the byte read is the new one, and it waits to be read a second time.
-    reg waiting = 0;
+    // The host may send a whole line while the processor is busy printing an
+    // answer, so the bytes wait in a queue, as the keyboard's do. Reading
+    // $8010 takes the first.
+    wire [7:0] first_received;
+    wire       waiting;
 
-    always @(posedge clk) begin
-        if (arrived) begin
-            waiting <= 1;
-        end else if (step & ~write & serial_selected) begin
-            waiting <= 0;
-        end
-    end
+    queue serial_queue (
+        .clk   (clk),
+        .reset (reset),
+        .put   (arrived),
+        .data  (received),
+        .take  (step & ~write & serial_selected),   // reading $8010 takes the first byte
+        .first (first_received),
+        .ready (waiting)
+    );
 
     // Chapter 21: the keyboard. Its module sends at 115,200 bits a second,
     // like the Mac: the same receiver hears it. But it sends eleven bytes at
@@ -215,6 +221,7 @@ module computer #(
 
     queue keyboard_queue (
         .clk   (clk),
+        .reset (reset),
         .put   (keyboard_arrived),
         .data  (from_keyboard),
         .take  (step & ~write & keyboard_selected),   // the processor reads $8020
@@ -236,6 +243,7 @@ module computer #(
         .data_selected   (sd_data_selected),
         .status_selected (sd_status_selected),
         .start_selected  (sd_start_selected),
+        .sector_selected (sd_sector_selected),
         .write           (write),
         .data_out        (data_out),
         .data_in         (sd_data),
@@ -252,7 +260,7 @@ module computer #(
     assign data_in = ram_selected      ? ram_data                      :
                      rom_selected      ? rom_data                      :
                      leds_selected     ? {2'b00, leds}                 :
-                     serial_selected   ? received                      :
+                     serial_selected   ? first_received                :
                      status_selected   ? {waiting, sending, 6'b000000} :
                      keyboard_selected ? first_in_line                 :
                      queue_selected    ? {queued, 7'b0000000}          :
