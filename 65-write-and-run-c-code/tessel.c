@@ -483,27 +483,26 @@ static void drawtitle(void)
 
 static void drawpanel_l(void)
 {
-    text(1, 1, C_YELLOW, C_BLACK, "crsr");
-    text(1, 2, C_LBLUE, C_BLACK, "move");
-    text(1, 3, C_YELLOW, C_BLACK, "ijkl");
-    text(1, 4, C_LBLUE, C_BLACK, "fast");
-    text(1, 5, C_YELLOW, C_BLACK, "space");
-    text(1, 6, C_LBLUE, C_BLACK, "grab");
-    text(1, 7, C_LBLUE, C_BLACK, "break");
-    text(1, 8, C_LBLUE, C_BLACK, "drop");
-    text(1, 9, C_YELLOW, C_BLACK, "del");
-    text(1, 10, C_LBLUE, C_BLACK, "rmv");
-    text(1, 11, C_YELLOW, C_BLACK, "1-3");
-    text(1, 12, C_LBLUE, C_BLACK, "fig");
-    text(1, 13, C_YELLOW, C_BLACK, "r");
-    text(1, 14, C_LBLUE, C_BLACK, "reset");
-    text(1, 15, C_YELLOW, C_BLACK, "f");
-    text(1, 16, C_LBLUE, C_BLACK, "fit");
-    text(1, 17, C_YELLOW, C_BLACK, "q");
-    text(1, 18, C_LBLUE, C_BLACK, "quit");
-    text(1, 19, C_YELLOW, C_BLACK, "any");
-    text(1, 20, C_LBLUE, C_BLACK, "key");
-    text(1, 21, C_LBLUE, C_BLACK, "tile");
+    static const struct {
+        unsigned char color;
+        char label[6];
+    } rows[] = {
+        { C_YELLOW, "crsr" }, { C_LBLUE, "move" },
+        { C_YELLOW, "ijkl" }, { C_LBLUE, "fast" },
+        { C_YELLOW, "space" }, { C_LBLUE, "grab" },
+        { C_LBLUE, "break" }, { C_LBLUE, "drop" },
+        { C_YELLOW, "del" }, { C_LBLUE, "rmv" },
+        { C_YELLOW, "1-3" }, { C_LBLUE, "fig" },
+        { C_YELLOW, "r" }, { C_LBLUE, "reset" },
+        { C_YELLOW, "f" }, { C_LBLUE, "fit" },
+        { C_YELLOW, "q" }, { C_LBLUE, "quit" },
+        { C_YELLOW, "any" }, { C_LBLUE, "key" },
+        { C_LBLUE, "tile" }
+    };
+    unsigned char i;
+
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i)
+        text(1, i + 1, rows[i].color, C_BLACK, rows[i].label);
 }
 
 static void drawcoords(void)

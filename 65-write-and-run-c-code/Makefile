@@ -29,6 +29,9 @@ CC65_DIR ?= /tmp/cc65
 CL65     := $(if $(wildcard $(CC65_DIR)/bin/cl65),$(CC65_DIR)/bin/cl65,cl65)
 CC65     := $(if $(wildcard $(CC65_DIR)/bin/cc65),$(CC65_DIR)/bin/cc65,cc65)
 
+# Optimize for size without inlining the runtime helpers (-Oi).
+CFLAGS ?= -O
+
 # The emulator of chapter 64, and the ROM of chapter 23 that it runs.
 EMULATOR = ../64-emulate-the-6502
 COMPUTER = ../23-running-the-basic-bill-gates-wrote
@@ -50,11 +53,11 @@ program: $(BUILD)/tessel.bin
 # link the three with tessel.cfg. One command does all three steps.
 $(BUILD)/tessel.bin: tessel.c line.s sys.s tessel.cfg
 	mkdir -p $(BUILD)
-	$(CL65) -t none -C tessel.cfg -o $@ tessel.c line.s sys.s -m $(BUILD)/tessel.map
+	$(CL65) $(CFLAGS) -t none -C tessel.cfg -o $@ tessel.c line.s sys.s -m $(BUILD)/tessel.map
 
 # The C part, on its own, for the listing.
 tessel.s: tessel.c
-	$(CC65) -t none -o $@ $<
+	$(CC65) $(CFLAGS) -t none -o $@ $<
 
 listing: tessel.s
 	cat tessel.s
