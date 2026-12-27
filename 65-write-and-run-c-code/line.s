@@ -1,19 +1,21 @@
 ; Fast Bresenham line for our computer's bitmap (320x200), clipped per
-; pixel. C interface: set lx0,ly0,lx1,ly1 (int) and lmode (0=or,1=clear,
-; 2=xor), then call aline(). rowlo/rowhi hold the bitmap address of each
+; pixel. C interface: set lmode (0=or,1=clear,2=xor), then call
+; __fastcall__ line(x0,y0,x1,y1). rowlo/rowhi hold the bitmap address of each
 ; row: a table the assembler works out, as chapter 17's draw.s does for
 ; its LINE_LOW and LINE_HIGH. Unlike the C64, a row here is 40 consecutive
 ; bytes, so a byte is x / 8, not x & ~7.
 
-        .export _aline, _lx0, _ly0, _lx1, _ly1, _lmode
-        .importzp ptr1
+        .export _line, _aline, _lx0, _ly0, _lx1, _ly1, _lmode
+        .import incsp6
+        .importzp ptr1, sp
 
 BITMAP  = $A000         ; the pixels
 
         .bss
-_lx0:   .res 2
-_ly0:   .res 2
+; Keep these in cc65 stack order for the adapter's copy loop.
 _lx1:   .res 2
+_ly0:   .res 2
+_lx0:   .res 2
 _ly1:   .res 2
 _lmode: .res 1
 dx:     .res 2
@@ -43,6 +45,17 @@ oplo:    .byte <bitmask,<invmask,<bitmask
 ophi:    .byte >bitmask,>invmask,>bitmask
 
         .code
+_line:
+        ; __fastcall__: y1 in A/X, then x1, y0, x0 on the C stack.
+        sta     _ly1
+        stx     _ly1+1
+        ldy     #5
+@copy:  lda     (sp),y
+        sta     _lx1,y
+        dey
+        bpl     @copy
+        jsr     incsp6                  ; callee drops the stacked arguments
+        ; Fall through to the existing renderer, which returns to C.
 _aline:
         ldx     _lmode                  ; patch plot operation
         lda     opcodes,x

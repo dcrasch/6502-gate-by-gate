@@ -100,12 +100,25 @@ extern void restart(void);
 #define FITPAD 16          /* free room around the figure after fit (units) */
 #define PS     2           /* hit margin in units (POINTSIZE)        */
 
+/* IDs R0 through R270 are quarter turns. IDs starting at R60 index
+   the fixed-point matrices for the triangle's non-axis-aligned rotations. */
+enum { R0, R90, R180, R270, R60, R120, R240, R300 };
+
+static const unsigned char inverse[] = {
+    R0, R270, R180, R90, R300, R240, R120, R60
+};
+static const unsigned char square_rots[] = { R0 };
+static const unsigned char square90_rots[] = { R0, R90, R180, R270 };
+static const unsigned char triangle_rots[] = { R0, R60, R120, R180, R240, R300 };
+
 typedef struct {
     const char *name;
     int p[NLINES][8];      /* x1,y1 -> x2,y2 (p1 chain), x3,y3 -> x4,y4 (p2) */
-    int rot[NLINES];       /* rotation p1 -> p2 in degrees (multiple of 30) */
+    unsigned char rot[NLINES]; /* rotation matrix p1 -> p2 */
+    const unsigned char *tile_rots;
+    unsigned char tile_count;
     int rotinc;            /* tessellation rotation step in degrees      */
-    int gx, gy, shiftx;    /* tessellation grid (figure units)           */
+    int gx, gy, shiftx;    /* tile grid in figure units (gx and shiftx even) */
     int cu, cv;            /* initial cursor                             */
 } FigDef;
 
@@ -113,33 +126,39 @@ typedef struct {
 static const FigDef figs[3] = {
     { "square  ",
       { {0, 0, 0, 80, 80, 0, 80, 80}, {0, 0, 80, 0, 0, 80, 80, 80} },
-      { 0, 0 }, 360, 80, 80, 0, 40, 40 },
+      { R0, R0 }, square_rots, sizeof(square_rots), 360, 80, 80, 0, 40, 40 },
     { "square90",
       { {0, 0, 0, 80, 0, 0, 80, 0}, {80, 80, 0, 80, 80, 80, 80, 0} },
-      { -90, 90 }, 90, 160, 160, 0, 40, 40 },
+      { R270, R90 }, square90_rots, sizeof(square90_rots), 90, 160, 160, 0, 40, 40 },
     { "triangle",
       { {0, 0, -50, 87, 0, 0, 50, 87}, {0, 87, -50, 87, 0, 87, 50, 87} },
-      { -60, 180 }, 60, 300, 87, 150, 0, 50 },
+      { R300, R180 }, triangle_rots, sizeof(triangle_rots), 60, 300, 87, 150, 0, 50 },
 };
 static const FigDef *fig = &figs[0];
 
 static int EDX, EDY, UMIN, UMAX, VMIN, VMAX;
 static unsigned char edsc = EDSC_MAX;   /* current edit scale, pixels*2 per unit */
-static long lca[NLINES], lsa[NLINES];   /* line rotation, * 16384 */
-
-/* sin(k*30 deg) * 16384 */
-static const int sintab[12] = {
-    0, 8192, 14189, 16384, 14189, 8192, 0, -8192, -14189, -16384, -14189, -8192
+/* A rotation matrix has rows [a, -b] and [b, a]. Only the
+   non-quarter turns need coefficients (scaled by 16384). */
+static const int matrices[][2] = {
+    { 8192, 14189 }, { -8192, 14189 },
+    { -8192, -14189 }, { 8192, -14189 }
 };
 
-static void cossin(int deg, long *c, long *sn)
+static void transform(int x, int y, unsigned char rot, int *rx, int *ry)
 {
-    unsigned char k;
-    deg %= 360;
-    if (deg < 0) deg += 360;
-    k = deg / 30;
-    *sn = sintab[k];
-    *c = sintab[(k + 3) % 12];
+    int a, b;
+
+    switch (rot) {
+    case R0:   *rx = x;  *ry = y;  return;
+    case R90:  *rx = -y; *ry = x;  return;
+    case R180: *rx = -x; *ry = -y; return;
+    case R270: *rx = y;  *ry = -x; return;
+    }
+    a = matrices[rot - R60][0];
+    b = matrices[rot - R60][1];
+    *rx = (int)(((long)x * a - (long)y * b + 8192) >> 14);
+    *ry = (int)(((long)x * b + (long)y * a + 8192) >> 14);
 }
 
 static int  vx1[NLINES][MAXV], vy1[NLINES][MAXV];   /* points           */
@@ -154,19 +173,9 @@ static unsigned char corrp;        /* grabbed on the corresponding point */
 static int cu, cv;                 /* cursor in figure units             */
 
 /* ---- graphics ---- */
-static unsigned char pmode;        /* 0 set, 1 clear, 2 xor              */
-
 /* line drawing in assembly (line.s) */
-extern int lx0, ly0, lx1, ly1;
-extern unsigned char lmode;
-void aline(void);
-
-static void line(int x0, int y0, int x1, int y1)
-{
-    lx0 = x0; ly0 = y0; lx1 = x1; ly1 = y1;
-    lmode = pmode;
-    aline();
-}
+extern unsigned char lmode;        /* 0 set, 1 clear, 2 xor */
+void __fastcall__ line(int x0, int y0, int x1, int y1);
 
 /* floor(f / 2^n) for moderately sized signed values */
 #define FLOOR3(f) ((int)((unsigned)((f) + 4096) >> 3) - 512)
@@ -285,20 +294,23 @@ static int floordiv(int a, int b)       /* b > 0 */
 
 static void fitfigure(void)
 {
-    unsigned char l, i;
-    int minx = 32767, miny = 32767, maxx = -32768, maxy = -32768;
+    unsigned char l, i, side;
+    int minx = 32767, miny = 32767, maxx = -32767 - 1, maxy = -32767 - 1;
     int cx, cy;
+    const int *xs, *ys;
 
     for (l = 0; l < NLINES; ++l) {
-        for (i = 0; i < nv[l]; ++i) {
-            if (vx1[l][i] < minx) minx = vx1[l][i];
-            if (vx1[l][i] > maxx) maxx = vx1[l][i];
-            if (vy1[l][i] < miny) miny = vy1[l][i];
-            if (vy1[l][i] > maxy) maxy = vy1[l][i];
-            if (vx2[l][i] < minx) minx = vx2[l][i];
-            if (vx2[l][i] > maxx) maxx = vx2[l][i];
-            if (vy2[l][i] < miny) miny = vy2[l][i];
-            if (vy2[l][i] > maxy) maxy = vy2[l][i];
+        for (side = 0; side < 2; ++side) {
+            xs = side ? vx2[l] : vx1[l];
+            ys = side ? vy2[l] : vy1[l];
+            for (i = 0; i < nv[l]; ++i) {
+                cx = xs[i];
+                cy = ys[i];
+                if (cx < minx) minx = cx;
+                if (cx > maxx) maxx = cx;
+                if (cy < miny) miny = cy;
+                if (cy > maxy) maxy = cy;
+            }
         }
     }
     if (maxx < minx) { minx = maxx = 0; miny = maxy = 0; }
@@ -339,7 +351,6 @@ static void resetfigure(void)
         vx1[l][1] = p[2] * FR; vy1[l][1] = p[3] * FR;
         vx2[l][0] = p[4] * FR; vy2[l][0] = p[5] * FR;
         vx2[l][1] = p[6] * FR; vy2[l][1] = p[7] * FR;
-        cossin(fig->rot[l], &lca[l], &lsa[l]);
     }
 
     grabbed = 0;
@@ -348,20 +359,22 @@ static void resetfigure(void)
     fitfigure();
 }
 
-/* recompute the dependent point of vertex i on line l from the moved one:
-   p2 = root2 + R (p1 - root1)   or   p1 = root1 + R^-1 (p2 - root2) */
-static void syncvertex(unsigned char l, unsigned char i, unsigned char fromp2)
+/* Rotate about the source root, then translate to the partner root. */
+static void partnerpoint(unsigned char l, unsigned char fromp2,
+                         int x, int y, int *px, int *py)
 {
-    long dx, dy, c = lca[l], sn = lsa[l];
-    if (!fromp2) {
-        dx = vx1[l][i] - vx1[l][0]; dy = vy1[l][i] - vy1[l][0];
-        vx2[l][i] = vx2[l][0] + (int)((dx * c - dy * sn + 8192) >> 14);
-        vy2[l][i] = vy2[l][0] + (int)((dx * sn + dy * c + 8192) >> 14);
-    } else {
-        dx = vx2[l][i] - vx2[l][0]; dy = vy2[l][i] - vy2[l][0];
-        vx1[l][i] = vx1[l][0] + (int)((dx * c + dy * sn + 8192) >> 14);
-        vy1[l][i] = vy1[l][0] + (int)((-dx * sn + dy * c + 8192) >> 14);
+    unsigned char rot = fig->rot[l];
+    int x1 = vx1[l][0], y1 = vy1[l][0];
+    int x2 = vx2[l][0], y2 = vy2[l][0];
+
+    if (fromp2) {
+        int tmp = x1; x1 = x2; x2 = tmp;
+        tmp = y1; y1 = y2; y2 = tmp;
+        rot = inverse[rot];
     }
+    transform(x - x1, y - y1, rot, px, py);
+    *px += x2;
+    *py += y2;
 }
 
 /* fixed point figure coords -> edit pixels; cursor uses CX/CY */
@@ -432,26 +445,26 @@ static void drawfigure(void)
 static void drawsel(void)
 {
     unsigned char l = selline, i = selv, j;
-    pmode = 2;
+    lmode = 2;
     for (j = (i ? i - 1 : 0); j <= i && j + 1 < nv[l]; ++j) {
         line(EX(vx1[l][j]), EY(vy1[l][j]), EX(vx1[l][j + 1]), EY(vy1[l][j + 1]));
         line(EX(vx2[l][j]), EY(vy2[l][j]), EX(vx2[l][j + 1]), EY(vy2[l][j + 1]));
     }
     marker(vx1[l][i], vy1[l][i], 1);
     marker(vx2[l][i], vy2[l][i], 1);
-    pmode = 0;
+    lmode = 0;
 }
 
 static void drawcursor(void)       /* always xor, clipped to canvas */
 {
     int x = CX(cu), y = CY(cv);
-    unsigned char old = pmode;
-    pmode = 2;
+    unsigned char old = lmode;
+    lmode = 2;
     hdot(x - 6, x - 3, y);
     hdot(x + 3, x + 6, y);
     vdot(y - 6, y - 3, x);
     vdot(y + 3, y + 6, x);
-    pmode = old;
+    lmode = old;
 }
 
 /* ---- C64 UI --------------------------------------------------------- */
@@ -570,7 +583,7 @@ static void paintchrome(void)
     drawstatus();
     drawfooter();
 
-    pmode = 0;
+    lmode = 0;
 
     /* vertical panel separators: light blue on black side panels */
     line(55, CANVAS_Y0, 55, CANVAS_Y1);
@@ -588,7 +601,7 @@ static void editscreen(void)
 {
     clearbitmap();
     paintchrome();
-    pmode = 0;
+    lmode = 0;
     drawfigure();
     if (grabbed) drawsel();
     drawcursor();
@@ -618,44 +631,47 @@ static unsigned char hitpoint(int x, int y)
 /* TFigureMouseDown(): TLineHit() first, then TLineBreakAtXY() */
 static unsigned char grab(void)
 {
-    unsigned char l, i, k;
+    unsigned char l, i, k, side, n;
     int pu = cu * FR, pv = cv * FR;
+    int *x[2], *y[2], *xs, *ys;
 
     for (l = 0; l < NLINES; ++l) {
-        /* TLineHit: not the root, not the last vertex */
-        for (i = 1; i + 1 < nv[l]; ++i) {
-            if (hitpoint(vx1[l][i], vy1[l][i])) { corrp = 0; goto found; }
-            if (hitpoint(vx2[l][i], vy2[l][i])) { corrp = 1; goto found; }
-        }
-        /* TLineBreakAtXY: new vertex at the cursor position */
-        if (nv[l] >= MAXV) continue;
-        for (i = 0; i + 1 < nv[l]; ++i) {
-            if (nearseg(pu, pv, vx1[l][i], vy1[l][i],
-                        vx1[l][i + 1], vy1[l][i + 1]))
-                corrp = 0;
-            else if (nearseg(pu, pv, vx2[l][i], vy2[l][i],
-                             vx2[l][i + 1], vy2[l][i + 1]))
-                corrp = 1;
-            else
-                continue;
-            for (k = nv[l]; k > i + 1; --k) {       /* insert behind i */
-                vx1[l][k] = vx1[l][k - 1]; vy1[l][k] = vy1[l][k - 1];
-                vx2[l][k] = vx2[l][k - 1]; vy2[l][k] = vy2[l][k - 1];
+        x[0] = vx1[l]; y[0] = vy1[l];
+        x[1] = vx2[l]; y[1] = vy2[l];
+        n = nv[l];
+
+        /* For each vertex, try the original edge before its partner. */
+        for (i = 1; i + 1 < n; ++i) {
+            for (side = 0; side < 2; ++side) {
+                xs = x[side]; ys = y[side];
+                if (hitpoint(xs[i], ys[i])) goto found;
             }
-            ++nv[l];
-            ++i;
-            if (!corrp) { vx1[l][i] = pu; vy1[l][i] = pv; }
-            else        { vx2[l][i] = pu; vy2[l][i] = pv; }
-            syncvertex(l, i, corrp);
-            goto found;
+        }
+        if (n >= MAXV) continue;
+        for (i = 0; i + 1 < n; ++i) {
+            for (side = 0; side < 2; ++side) {
+                xs = x[side]; ys = y[side];
+                if (nearseg(pu, pv, xs[i], ys[i], xs[i + 1], ys[i + 1]))
+                    goto insert;
+            }
         }
     }
     return 0;
+
+insert:
+    ++i;
+    for (k = n; k > i; --k) {
+        x[0][k] = x[0][k - 1]; y[0][k] = y[0][k - 1];
+        x[1][k] = x[1][k - 1]; y[1][k] = y[1][k - 1];
+    }
+    ++nv[l];
+    xs[i] = pu; ys[i] = pv;
+    partnerpoint(l, side, pu, pv, &x[side ^ 1][i], &y[side ^ 1][i]);
 found:
+    corrp = side;
     selline = l;
     selv = i;
-    if (corrp) { cu = FLOOR4(vx2[l][i] + 8); cv = FLOOR4(vy2[l][i] + 8); }
-    else       { cu = FLOOR4(vx1[l][i] + 8); cv = FLOOR4(vy1[l][i] + 8); }
+    cu = FLOOR4(xs[i] + 8); cv = FLOOR4(ys[i] + 8);
     return 1;
 }
 
@@ -684,30 +700,31 @@ static void movecursor(int du, int dv)
 {
     int nu = clampi(cu + du, UMIN, UMAX);
     int nvv = clampi(cv + dv, VMIN, VMAX);
-    du = nu - cu; dv = nvv - cv;
-    if (!du && !dv) return;
+    if (nu == cu && nvv == cv) return;
 
-    drawcursor();                       /* remove cursor */
     if (grabbed) {
         unsigned char l = selline, i = selv;
-        int ox1 = vx1[l][i], oy1 = vy1[l][i], ox2 = vx2[l][i], oy2 = vy2[l][i];
-        int ou, ov;
-        if (!corrp) { vx1[l][i] = nu * FR; vy1[l][i] = nvv * FR; }
-        else        { vx2[l][i] = nu * FR; vy2[l][i] = nvv * FR; }
-        syncvertex(l, i, corrp);
-        /* the corresponding point must stay on screen too */
-        ou = FLOOR4(corrp ? vx1[l][i] : vx2[l][i]);
-        ov = FLOOR4(corrp ? vy1[l][i] : vy2[l][i]);
-        vx1[l][i] = ox1; vy1[l][i] = oy1; vx2[l][i] = ox2; vy2[l][i] = oy2;
-        if (ou < UMIN || ou > UMAX || ov < VMIN || ov > VMAX) {
-            drawcursor();
-            return;
-        }
+        int x = nu * FR, y = nvv * FR;
+        int px, py, ou, ov;
+
+        /* Check the partner before changing any points or pixels. */
+        partnerpoint(l, corrp, x, y, &px, &py);
+        ou = FLOOR4(px);
+        ov = FLOOR4(py);
+        if (ou < UMIN || ou > UMAX || ov < VMIN || ov > VMAX) return;
+
+        drawcursor();                   /* remove cursor */
         drawsel();                      /* xor away old segments */
-        if (!corrp) { vx1[l][i] = nu * FR; vy1[l][i] = nvv * FR; }
-        else        { vx2[l][i] = nu * FR; vy2[l][i] = nvv * FR; }
-        syncvertex(l, i, corrp);
+        /* Store in original-edge, partner-edge order. */
+        if (corrp) {
+            int tmp = x; x = px; px = tmp;
+            tmp = y; y = py; py = tmp;
+        }
+        vx1[l][i] = x;  vy1[l][i] = y;
+        vx2[l][i] = px; vy2[l][i] = py;
         drawsel();
+    } else {
+        drawcursor();
     }
     cu = nu; cv = nvv;
     drawcursor();
@@ -716,40 +733,37 @@ static void movecursor(int du, int dv)
 
 /* ---- tessellation --------------------------------------------------- */
 
-/* tessellation scale: SC/16 pixel per figure unit (0.5) */
-#define SC 8
-
-static long rxs[NLINES][MAXV], rys[NLINES][MAXV];  /* rotated p1 * sc   */
-static int px[NLINES][MAXV], py[NLINES][MAXV];     /* screen pixels     */
+/* Pixel offsets from the whole-pixel part of a tile's origin. At two
+   figure units per pixel, an odd grid coordinate adds half a pixel.
+   Grid x is always even; grid y can use either set of offsets. */
+static int tilex[NLINES][MAXV];
+static int tiley[2][NLINES][MAXV];
 
 /* TFigureTesselate()/TLineTesselate(): draw the p1 chains of every line,
    rotated by 0, rotinc, 2*rotinc ... around the origin, on a grid.
-   Positions are kept in 1/256 pixel (fixed point * sc) so all tiles
-   round identically and join without gaps.
    Returns 1 if aborted by a keypress, else 0. */
 static unsigned char tessellate(void)
 {
-    long c, sn, x0s, y0s, gxs;
-    int rot, minx, maxx, miny, maxy, x0, y0, base, t, rx, ry;
-    int r, rmin, rmax, cmin, wu, hu;
-    unsigned char l, i, sc = SC;
+    int minx, maxx, miny, maxy, x0, y0, base, t, rx, ry;
+    int r, rmin, rmax, xp, yp, x, y;
+    unsigned char l, i, pass, rot, phase;
+    const int *xs, *ys;
 
     clearbitmap();
     memset(COLORS, (C_LBLUE << 4) | C_BLACK, 1000);   /* blue on black */
-    pmode = 0;
-    wu = W * 16 / sc + 1;                     /* screen size in units */
-    hu = H * 16 / sc + 1;
-    gxs = (long)fig->gx * FR * sc;
+    lmode = 0;
 
-    for (rot = 0; rot < 360; rot += fig->rotinc) {
-        cossin(rot, &c, &sn);
+    for (pass = 0; pass < fig->tile_count; ++pass) {
+        rot = fig->tile_rots[pass];
         minx = miny = 32767; maxx = maxy = -32767;
         for (l = 0; l < NLINES; ++l)
             for (i = 0; i < nv[l]; ++i) {
-                rx = (int)(((long)vx1[l][i] * c - (long)vy1[l][i] * sn + 8192) >> 14);
-                ry = (int)(((long)vx1[l][i] * sn + (long)vy1[l][i] * c + 8192) >> 14);
-                rxs[l][i] = (long)rx * sc + 128;
-                rys[l][i] = (long)ry * sc + 128;
+                transform(vx1[l][i], vy1[l][i], rot, &rx, &ry);
+                /* Round after adding the origin's fractional part:
+                   even: floor((coord + 16) / 32), odd: floor(coord / 32) + 1. */
+                tilex[l][i] = (rx >> 5) + ((rx & 16) != 0);
+                tiley[0][l][i] = (ry >> 5) + ((ry & 16) != 0);
+                tiley[1][l][i] = (ry >> 5) + 1;
                 t = FLOOR4(rx);
                 if (t < minx) minx = t;
                 if (t > maxx) maxx = t;
@@ -762,29 +776,32 @@ static unsigned char tessellate(void)
         /* rows: y0 = r*gy must satisfy y0+maxy >= 0 and y0+miny <= hu */
         rmin = -((maxy + fig->gy - 1) / fig->gy);
         if (maxy < 0) rmin = (-maxy + fig->gy - 1) / fig->gy;
-        rmax = (hu - miny) / fig->gy;
+        rmax = (2 * H + 1 - miny) / fig->gy;
         for (r = rmin; r <= rmax; ++r) {
             if (kbhit()) return 1;              /* allow abort */
             y0 = r * fig->gy;
-            y0s = (long)y0 * FR * sc;
-            /* row shift, reduced modulo gx */
-            base = (int)(((long)r * fig->shiftx) % fig->gx);
-            /* first column with x0+maxx >= 0 */
-            cmin = 0;
-            while (base + cmin * fig->gx + maxx >= 0) --cmin;
-            ++cmin;
-            while (base + cmin * fig->gx + maxx < 0) ++cmin;
-            x0 = base + cmin * fig->gx;
-            x0s = (long)x0 * FR * sc;
-            for (; x0 + minx <= wu; x0 += fig->gx, x0s += gxs) {
-                for (l = 0; l < NLINES; ++l)
-                    for (i = 0; i < nv[l]; ++i) {
-                        px[l][i] = (int)((rxs[l][i] + x0s) >> 8);
-                        py[l][i] = (int)((rys[l][i] + y0s) >> 8);
+            yp = y0 >> 1;
+            phase = y0 & 1;
+            /* With these grid spacings (gy >= 80, shiftx <= 150),
+               the row shift fits in a signed int. */
+            base = (r * fig->shiftx) % fig->gx;
+            /* first column with x0 + maxx >= 0 */
+            x0 = base - floordiv(base + maxx, fig->gx) * fig->gx;
+            for (; x0 + minx <= 2 * W + 1; x0 += fig->gx) {
+                xp = x0 >> 1;
+                for (l = 0; l < NLINES; ++l) {
+                    xs = tilex[l];
+                    ys = tiley[phase][l];
+                    x = xp + *xs++;
+                    y = yp + *ys++;
+                    for (i = 1; i < nv[l]; ++i) {
+                        rx = xp + *xs++;
+                        ry = yp + *ys++;
+                        line(x, y, rx, ry);
+                        x = rx;
+                        y = ry;
                     }
-                for (l = 0; l < NLINES; ++l)
-                    for (i = 0; i + 1 < nv[l]; ++i)
-                        line(px[l][i], py[l][i], px[l][i + 1], py[l][i + 1]);
+                }
             }
         }
     }

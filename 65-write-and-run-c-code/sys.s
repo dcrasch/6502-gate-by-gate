@@ -68,7 +68,9 @@ pressed: .res 6         ; the keys down that have already given their character
 held:    .res 1         ; the key that repeats while it stays down; 0: none
 time:    .res 3         ; turns of the wait, counting up to zero
 
-        .code
+        ; Put the cycle-counted wait loop before the size-varying C code
+        ; so changes to the program do not move it across a page boundary.
+        .segment "LOWCODE"
 
 ; getkey: the next character typed, in A. X and Y are not preserved.
 _getkey:
@@ -96,6 +98,8 @@ wait:   bit STATUS
         lda held
         jmp character
 got:    rts
+
+        .code
 
 ; kbhit: 1 while a new character waits, without blocking.
 _kbhit: jsr poll

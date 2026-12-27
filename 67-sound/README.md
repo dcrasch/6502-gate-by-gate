@@ -445,6 +445,10 @@ fixed 640 × 480 timing and single pixel clock.
 ## Test benches
 
 `make test` runs the twenty-two test benches and the two tools' tests;
+use `make -j4 test` to run independent builds and simulations in parallel.
+For `make board`, synthesis, place-and-route, and packing run in order,
+but nextpnr uses up to four threads for supported passes. Override this with
+`make board PNR_THREADS=8` (the setting applies when nextpnr runs).
 `make test-mkfs` and `make test-lsfs` run only the tools' tests, and
 `make test-tessel` loads the program from chapter 65. `tools/test_mkfs.py` and
 `tools/test_lsfs.py` read the images with their own parsers, so that a mistake

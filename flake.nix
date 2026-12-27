@@ -52,6 +52,11 @@
         pkgs:
         let
           asset = assets.${pkgs.stdenv.hostPlatform.system};
+          gowinPython = pkgs.python3.withPackages (ps: [
+            ps.numpy
+            ps.msgspec
+            ps.fastcrc
+          ]);
         in
         pkgs.stdenv.mkDerivation {
           pname = "oss-cad-suite";
@@ -74,6 +79,17 @@
             runHook preInstall
             mkdir -p "$out"
             cp -a --no-preserve=ownership ./. "$out/"
+            # Keep the bundled Apicula version, but use Nix Python so its
+            # compiled dependencies run with the matching runtime.
+            for tool in gowin_pack gowin_unpack gowin_pll; do
+              rm "$out/bin/$tool"
+              cat > "$out/bin/$tool" <<EOF
+            #!${pkgs.runtimeShell}
+            export PYTHONPATH="$out/lib/python3.11/site-packages"
+            exec ${gowinPython}/bin/python3 -s "$out/libexec/$tool" "\$@"
+            EOF
+              chmod +x "$out/bin/$tool"
+            done
             runHook postInstall
           '';
 

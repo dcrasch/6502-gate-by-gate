@@ -30,6 +30,9 @@ BUILD  ?= build
 DEVICE  = GW2AR-LV18QN88C8/I7
 FAMILY  = GW2A-18C
 FREQ    = 25.2
+# nextpnr can parallelize some passes even though synthesis, routing and
+# packing must run in order. Set PNR_THREADS=1 for a single-threaded run.
+PNR_THREADS ?= 4
 
 # The building blocks of the computer. Test benches and circuits pick what they need.
 # wildcard keeps only the files that are already there, so you can build as you follow along.
@@ -290,7 +293,7 @@ $(BUILD)/%.json: %.v $(BLOCKS) $(PICTURE) $(HDMI) serializer.v pll.v $(NAMES) $(
 
 $(BUILD)/%_pnr.json: $(BUILD)/%.json %.cst
 	nextpnr-himbaechel --json $< --write $@ --device $(DEVICE) \
-		--vopt family=$(FAMILY) --vopt cst=$*.cst --freq $(FREQ)
+		--vopt family=$(FAMILY) --vopt cst=$*.cst --freq $(FREQ) --threads $(PNR_THREADS)
 
 $(BUILD)/%.fs: $(BUILD)/%_pnr.json
 	gowin_pack -d $(FAMILY) -o $@ $<

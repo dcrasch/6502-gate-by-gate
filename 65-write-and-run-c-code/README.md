@@ -23,10 +23,10 @@ that our computer does not have. So:
   where it writes (colors at `$9C00`), how it reads its font (the monitor's
   font in the ROM, at `$C000`), and how it reads the keyboard (through the
   queue at `$8020`, see `sys.s`).
-- `line.s` keeps the Bresenham lines; only one line changed: here a row of
-  the bitmap is 40 consecutive bytes, so the byte of the pixel x is `x / 8`,
-  not the C64's `x & ~7`. The table of where each row begins is worked out
-  by the assembler, as in chapter 17's `draw.s`.
+- `line.s` draws Bresenham lines. Here a row of the bitmap is 40 consecutive
+  bytes, so the byte of the pixel x is `x / 8`, not the C64's `x & ~7`.
+  The assembler works out where each row begins, as in chapter 17's `draw.s`.
+  A small `__fastcall__` adapter connects the C call to the drawing routine.
 - `sys.s` is new: a keyboard reader in the style of chapter 21, with the
   four arrow keys that the monitor's layout leaves out, and a way back to
   the monitor. It reads the serial link too, so keys typed on the Mac reach
@@ -77,6 +77,28 @@ original, but against `-t none` instead of `-t c64`, and linked with
 `tessel.cfg` into the RAM at `$0300`. Nothing is kept in the file but the
 program's own bytes, and its place is `$0300` to about `$5F74`; the rest up to
 `$7800` is free, and the C stack uses `$7800` to `$7FFF`.
+
+## Calling the line routine from C
+
+In `tessel.c`, the line routine is declared like this:
+
+```c
+void __fastcall__ line(int x0, int y0, int x1, int y1);
+```
+
+`__fastcall__` is a cc65 calling convention: the rightmost argument goes in
+registers instead of on the C stack. Here each `int` is 16 bits, so `y1`
+arrives with its low byte in `A` and its high byte in `X`. The other three
+arguments are still on the C stack. At entry, the zero-page pointer `sp`
+points to `x1`; `y0` is at `sp + 2` and `x0` at `sp + 4`. This is separate
+from the 6502 hardware stack, where `JSR` puts the return address.
+
+In `line.s`, `_line` stores `y1` and copies the six stack bytes into the
+coordinate variables that Bresenham already uses. It calls cc65's `incsp6`
+to drop those bytes, then falls straight into `_aline`. The drawing routine's
+`RTS` returns to the C caller. The drawing mode is shared separately through
+`lmode` (set, clear, or XOR). Passing `y1` in registers saves a stack push at
+each call; the adapter leaves the drawing algorithm unchanged.
 
 ## The screenshot
 
