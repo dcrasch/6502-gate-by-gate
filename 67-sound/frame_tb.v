@@ -131,8 +131,9 @@ module frame_tb;
 
     // The Mac listens, only to know when sdcard.s has written the last byte.
     localparam BIT = 8760;
-    integer count = 0;
     reg [7:0] byte_heard;
+    reg [7:0] previous_byte = 0;
+    reg seen_prompt = 0;
     integer k;
     initial begin
         forever begin
@@ -144,14 +145,11 @@ module frame_tb;
                     byte_heard[k] = tx;
                 end
                 #(BIT);
-                count = count + 1;
+                if (previous_byte == 10 && byte_heard == ".") seen_prompt = 1;
+                previous_byte = byte_heard;
             end
         end
     end
-
-    // The text the monitor writes: the title and then its prompt, 112 bytes.
-    // The last byte is the prompt.
-    localparam LENGTH = 112;
 
     reg stop_now = 0;
     integer cycle = 0;
@@ -159,7 +157,7 @@ module frame_tb;
         if (step & run) cycle = cycle + 1;
 
     initial begin
-        wait (count >= LENGTH);
+        wait (seen_prompt);
         #(2000);        // a moment, so the last letter is in the picture
         stop_now = 1;
     end

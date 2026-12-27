@@ -8,7 +8,7 @@ module ym2149_tb;
     reg clk = 0;
     always #20 clk = ~clk;      // 25.2 MHz
 
-    reg reset = 1;
+    reg reset = 0;
     reg step = 1;
     reg select_sel = 0;
     reg data_sel = 0;
@@ -19,12 +19,10 @@ module ym2149_tb;
     wire square_tick;
     wire [15:0] audio_sample;
     wire audio_tick;
-    wire taken_over;
 
-    sound #(.PERIOD(525), .AUTO_TUNE(0)) snd (
+    sound #(.PERIOD(525)) snd (
         .clk               (clk),
         .reset             (reset),
-        .taken_over        (1'b0),
         .step              (step),
         .inc_low_selected  (1'b0),
         .inc_high_selected (1'b0),
@@ -48,8 +46,7 @@ module ym2149_tb;
         .square_sample   (square_sample),
         .square_tick     (square_tick),
         .audio_sample    (audio_sample),
-        .audio_tick      (audio_tick),
-        .taken_over      (taken_over)
+        .audio_tick      (audio_tick)
     );
 
     integer errors = 0;
@@ -98,14 +95,14 @@ module ym2149_tb;
     reg [7:0] rd;
 
     initial begin
-        repeat (10) @(posedge clk);
-        if (taken_over !== 1'b0) begin
-            $display("wrong: taken_over is set before any write");
-            errors = errors + 1;
+        // Run beyond the old 50 Hz startup timer without a reset or writes.
+        repeat (2000) begin
+            @(posedge audio_tick); #1;
+            if (dut.ym_sound !== 10'd0 || square_sample !== 16'd0 ||
+                audio_sample !== 16'd0)
+                $fatal(1, "wrong: cold-start YM %h, square %h, mix %h",
+                       dut.ym_sound, square_sample, audio_sample);
         end
-        @(negedge clk);
-        reset = 0;
-        repeat (20) @(posedge clk);
 
         // A4 = 440 Hz at 2 MHz: period = 2,000,000 / (16 * 440) = 284 = $011C.
         write_reg(4'h0, 8'h1C);
@@ -113,10 +110,6 @@ module ym2149_tb;
         write_reg(4'h7, 8'h3E);     // tone A on, everything else off
         write_reg(4'h8, 8'h0F);     // channel A volume 15
 
-        if (taken_over !== 1'b1) begin
-            $display("wrong: taken_over is not set after YM register writes");
-            errors = errors + 1;
-        end
 
         read_reg(4'h0, rd);
         if (rd !== 8'h1C) begin
@@ -156,6 +149,19 @@ module ym2149_tb;
             $display("wrong: mixed audio did not swing both ways (pos %0d neg %0d)",
                      saw_pos, saw_neg);
             errors = errors + 1;
+        end
+
+        // A reset shorter than one sample interval must also clear the
+        // filter's accumulated DC so it cannot leak into the next sample.
+        @(negedge clk);
+        reset = 1;
+        @(negedge clk);
+        reset = 0;
+        repeat (8) begin
+            @(posedge audio_tick); #1;
+            if (dut.ym_sound !== 10'd0 || audio_sample !== 16'd0)
+                $fatal(1, "wrong: post-reset YM %h, mix %h",
+                       dut.ym_sound, audio_sample);
         end
 
         if (errors == 0) begin

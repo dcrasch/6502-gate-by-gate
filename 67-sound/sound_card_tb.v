@@ -1,8 +1,7 @@
-// Chapter 67, test bench for the tune on the card: sound.s is assembled at
-// $0300, put on a card image, loaded by the monitor with LOAD and started
-// with 0300R. The bench watches its first writes to the sound registers:
-// they must be E4's increment (C2 01) and volume 64. Then it listens to the
-// sound device and requires the square wave to swing through both signs.
+// Chapter 67: load BEEP.BIN (directory index 01) from the FAT test image and
+// run it at $0300. The output must be silent before playback, the first tone
+// must be 440 Hz ($0259) at volume 64 with both square-wave polarities, and
+// the program must mute all three sound registers and return to the monitor.
 `timescale 1ns/1ns
 module sound_card_tb;
     reg         clk = 0;
@@ -34,7 +33,7 @@ module sound_card_tb;
     wire sdcmd_out;
     assign sd_cmd = sdcmd_drive ? sdcmd_out : 1'bz;
 
-    computer #(.SD_CLK_DIV(3'd0), .SD_SIMULATE(1), .YM_BOOT(0)) dut (
+    computer #(.SD_CLK_DIV(3'd0), .SD_SIMULATE(1)) dut (
         .clk            (clk),
         .reset          (1'b0),
         .step           (step),
@@ -62,7 +61,7 @@ module sound_card_tb;
         .sound_tick     (sound_tick)
     );
 
-    sdcard_model #(.FILE("sound.hex")) card (
+    sdcard_model #(.BINARY_FILE("sound-test.img")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -70,7 +69,7 @@ module sound_card_tb;
         .sd_dat0    (sd_dat0)
     );
 
-    mac #(.FILE("sound.txt")) the_mac (
+    mac #(.FILE("beep.txt"), .PROMPT(".")) the_mac (
         .go   (go),
         .tx   (tx),
         .rx   (rx),
@@ -88,33 +87,61 @@ module sound_card_tb;
 
     reg wrote_low = 0, wrote_high = 0, wrote_vol = 0;
     reg [7:0] low_seen = 0, high_seen = 0, vol_seen = 0;
+    reg playback_started = 0, saw_mute = 0;
+    reg low_cleared = 0, high_cleared = 0;
     always @(negedge clk) begin
         if (step && write) begin
-            if (address == 16'h8040) begin low_seen = data_out; wrote_low = 1; end
-            if (address == 16'h8041) begin high_seen = data_out; wrote_high = 1; end
-            if (address == 16'h8042) begin vol_seen = data_out; wrote_vol = 1; end
+            if (address == 16'h8040) begin
+                if (!wrote_low) begin low_seen = data_out; wrote_low = 1; end
+                if (playback_started && data_out == 0) low_cleared = 1;
+            end
+            if (address == 16'h8041) begin
+                if (!wrote_high) begin high_seen = data_out; wrote_high = 1; end
+                if (playback_started && data_out == 0) high_cleared = 1;
+            end
+            if (address == 16'h8042) begin
+                if (!wrote_vol) begin vol_seen = data_out; wrote_vol = 1; end
+                if (data_out != 0) playback_started = 1;
+                else if (playback_started) saw_mute = 1;
+            end
+        end
+    end
+
+    integer silent_ticks = 0;
+    reg silence_error = 0;
+    integer errors = 0;
+    always @(posedge sound_tick) begin
+        #1;
+        if (!playback_started) begin
+            silent_ticks = silent_ticks + 1;
+            if (sound_sample !== 0 && !silence_error) begin
+                $display("wrong: output was %04h before the beep started", sound_sample);
+                silence_error = 1;
+                errors = errors + 1;
+            end
         end
     end
 
     integer ticks_seen = 0;
     reg saw_pos = 0, saw_neg = 0;
-    integer errors = 0;
     integer i;
     initial begin
-        // Wait for the tune to begin: its first note sets all three registers.
         wait (wrote_low && wrote_high && wrote_vol);
         @(negedge clk);
-        if (low_seen !== 8'hC2 || high_seen !== 8'h01) begin
-            $display("wrong: first note increment is %02h %02h, expected C2 01", high_seen, low_seen);
+        if (low_seen !== 8'h59 || high_seen !== 8'h02) begin
+            $display("wrong: beep increment is %02h %02h, expected 02 59", high_seen, low_seen);
             errors = errors + 1;
         end
         if (vol_seen !== 8'h40) begin
-            $display("wrong: first note volume is %02h, expected 40", vol_seen);
+            $display("wrong: beep volume is %02h, expected 40", vol_seen);
+            errors = errors + 1;
+        end
+        if (silent_ticks == 0) begin
+            $display("wrong: no silent sample interval preceded playback");
             errors = errors + 1;
         end
 
-        // Long enough for the E4 phase to go from 0 up through both halves
-        // of the 16-bit circle (it crosses bit 15 after 73 samples).
+        // At 440 Hz, 200 samples cover almost two complete square waves.
         for (i = 0; i < 200; i = i + 1) begin
             @(posedge sound_tick);
             #1;
@@ -124,26 +151,42 @@ module sound_card_tb;
                 else saw_neg = 1;
             end
         end
-
         if (!saw_pos || !saw_neg) begin
             $display("wrong: the square wave did not swing through both signs (pos %0d neg %0d)",
                      saw_pos, saw_neg);
             errors = errors + 1;
         end
 
+        // The Mac's "g 0300" command finishes only after the program's RTS
+        // returns and the monitor prints its next '.' prompt.
+        wait (done);
+        if (!saw_mute || !low_cleared || !high_cleared) begin
+            $display("wrong: return without full mute (volume %0d, high %0d, low %0d)",
+                     saw_mute, high_cleared, low_cleared);
+            errors = errors + 1;
+        end
+        if (the_mac.lines != 2 || the_mac.late || the_mac.broken) begin
+            $display("wrong: serial session did not load, run and return cleanly");
+            errors = errors + 1;
+        end
+        repeat (2) @(posedge sound_tick);
+        #1;
+        if (sound_sample !== 0) begin
+            $display("wrong: output is %04h after the beep returned", sound_sample);
+            errors = errors + 1;
+        end
+
         if (errors == 0) begin
-            $display("PASS: sound on the card, first note E4, volume 64, %0d sample ticks, square wave both signs",
-                     ticks_seen);
+            $display("PASS: beep, silent startup, 440 Hz both signs, full mute and RTS (%0d silent ticks)",
+                     silent_ticks);
             $finish;
         end else begin
-            $display("FAIL: sound on the card, %0d error(s)", errors);
-            $fatal;
+            $fatal(1, "FAIL: beep on the card, %0d error(s)", errors);
         end
     end
 
     initial begin
         #2_000_000_000;
-        $display("FAIL: sound on the card, still waiting");
-        $fatal;
+        $fatal(1, "FAIL: beep on the card, still waiting");
     end
 endmodule

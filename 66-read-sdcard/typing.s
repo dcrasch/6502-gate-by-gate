@@ -6,8 +6,8 @@
 ;   no_keys   at the reset: no key is down yet.
 ;
 ; A key gives its character when it goes down: when it is in a report of the
-; keyboard and has not given it yet. Its character comes from a table of the
-; layout, layout-us.s, with AltGr, with Shift, or alone. A key held down
+; keyboard and has not given it yet. Its character comes from the ANSI US
+; layout table, layout-us.s, with Shift or alone. A key held down
 ; gives its character again after half a second, then twenty times a second,
 ; until it comes up or another key goes down. Nothing in the computer counts
 ; time: we count the turns of the loop that waits for a byte.
@@ -29,6 +29,18 @@ HELD    = $EF           ; the key that repeats while it stays down; 0: none
 TIME    = $FB           ; turns of the wait, three bytes, counting up to zero
 TYPED   = $FE           ; the character, while X and Y come back
 SHOWN   = $FF           ; 1 while the cursor shows, 0 while its cell is as it was
+
+; Match chapter 65's getkey codes. These are not printable ASCII.
+KEY_RIGHT = $80
+KEY_LEFT  = $81
+KEY_DOWN  = $82
+KEY_UP    = $83
+
+; The KVM used with this board reports the ANSI punctuation keys one HID
+; usage higher: ; is $34, ' is $35, and , . / are $37 $38 $39. It reports
+; the arrows as $50-$53 instead of $4F-$52. Keep the layout table standard
+; and compensate here. Set to 0 for a direct keyboard.
+KVM_COMPAT = 1
 
 ; Time, in turns of the loop that waits: 20 cycles a turn, and the processor
 ; does 12,600,000 cycles a second. TIME starts at minus a number of turns and
@@ -188,16 +200,28 @@ kept:   dey
 character:
         cmp #101
         bcs none        ; past the tables
+.if KVM_COMPAT
+        ; The affected sequences are ; ' ` , . / at $34-$39 and the
+        ; arrows at $50-$53. Translate both back one USB HID usage.
+        cmp #$34
+        bcc @check_arrows
+        cmp #$3A
+        bcc @shift_code
+@check_arrows:
+        cmp #$50
+        bcc @code_ready
+        cmp #$54
+        bcs @code_ready
+@shift_code:
+        sec
+        sbc #1
+@code_ready:
+.endif
         tax
         lda KEYS        ; the modifier keys, one bit each
-        and #%01000000  ; bit 6: the right Alt, AltGr
-        bne altgr
-        lda KEYS
         and #%00100010  ; bits 1 and 5: the left Shift, the right Shift
         bne shifted
         lda PLAIN,x
-        rts
-altgr:  lda ALTGR,x
         rts
 shifted: lda SHIFTED,x
         rts

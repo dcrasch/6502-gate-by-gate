@@ -5,44 +5,44 @@ voice. Three addresses on the bus drive a square-wave oscillator, and a YM2149
 sound chip at two more addresses gives it three tone channels, noise and
 envelopes. The sample stream travels to the monitor or television over the
 HDMI cable that is already there, inside the blanking intervals of the
-picture. A 30-second YM2149 startup tune is built into `board.fs` and starts
-by itself at power-on, with no card or program needed.
+picture. The board starts silent; the sound examples are programs on the SD
+card, not tunes built into the bitstream.
 
 Nothing is added to the board: no wire, no pin, no DAC, no separate audio
 connector. The four differential pairs of the HDMI socket carry both picture
 and sound. The monitor at the other end of the cable does the rest.
 
-The code is in [`67-sound/`](../67-sound/). The board bitstream starts the
-YM2149 tune as soon as it is flashed, while the monitor prompt appears. The
-old square-wave tune and a longer YM2149 tune are on the card:
+The code is in [`67-sound/`](../67-sound/). `make image` there builds
+`build/fs.img` with BASIC, Tessel, a square-wave beep, and a YM2149 chiptune.
+Use bootmon65 to list the FAT32 root. For the unmodified image, the beep is
+entry `03` and the chiptune is `04`:
 
+```text
+.l
+01 BASIC   BIN
+02 TESSEL  BIN
+03 BEEP    BIN
+04 CHIPTUNEBIN
+.l 03 0300
+.g 0300
 ```
-*LOAD 0300 /sound.bin          ; the square-wave Ode to Joy
-LOADED 0076
-*0300R
 
-*LOAD 0280 /ym2149.bin         ; 106 seconds of the YM2149 example
-LOADED 7C02
-*0280R
-```
+To hear the chiptune instead, type `l 04 0300`, then `g 0300`.
 
 ## What the chapter adds
 
 - `sound.v`: a square-wave sound device on the bus at `$8040` to `$8042`.
 - `ym2149.v` and `jt49/`: a YM2149 on the bus at `$8050` and `$8051`,
-  wrapping Jose Tejada's JT49 core. `ym2149.v` also holds the built-in
-  30-second YM2149 startup tune.
-- `ym2149.s`, `ym2149.cfg`, `ym2149_data.bin` and `ym2149_boot.bin`:
-  the 6502 player for the card, and the compressed register streams converted
-  from the ym2149-rs example `examples/ym/Great.ym`.
+  wrapping Jose Tejada's JT49 core.
+- `beep.s` and `chiptune.s`: the 6502 programs for the card. `sound.cfg`
+  links both at `$0300`; the chiptune uses a compressed register stream from
+  `examples/Great.ym`.
 - `hdmi.v`: a true HDMI transmitter that adds data islands, InfoFrames and
   audio packets to the DVI signal of chapters 5 to 66.
 - `tmds.v`: chapter 5's TMDS encoder extended with video guard bands,
   data-island guard bands and TERC4.
-- `sound.s` and `sound.cfg`: the small square-wave tune linked at `$0300`.
-- `sound_tb`, `auto_tune_tb`, `ym2149_tb`, `ym_boot_tb`, `ym2149_card_tb`,
-  `sound_card_tb` and `hdmi_tb`: test benches for the devices, the players
-  and the whole HDMI stream.
+- `sound_tb`, `ym2149_tb`, `ym2149_card_tb`, `sound_card_tb` and `hdmi_tb`:
+  test benches for the devices, the players and the whole HDMI stream.
 
 The monitor's title changes to `Chapter 67: Sound`; everything else from
 chapter 66 stays.
@@ -113,24 +113,17 @@ period 284 is A4, 440 Hz. JT49's 10-bit unsigned output is sampled at 48 kHz,
 DC-filtered, scaled to 16 bits and mixed with the square-wave device before
 the HDMI packets.
 
-The 30-second startup tune is a hardware player in `ym2149.v`. A 50 Hz counter
-(504,000 pixel clocks per frame) reads compressed register writes from
-`ym2149_boot.hex` (from `ym2149_boot.bin`, 7,447 bytes = 1,500 frames,
-including an end marker) and writes JT49 directly. The data comes from
-`examples/Great.ym`, copied from the ym2149-rs examples directory:
+The chiptune data comes from `examples/Great.ym`, copied from the
+[ym2149-rs examples directory](https://github.com/slippyex/ym2149-rs/tree/main/examples).
+At build time, `tools/ym2149_regs.py` turns the first 5,000 frames into a
+compact stream. Each frame lists changed registers as `(register, value)`
+pairs, ended by `$FF`.
 
-- https://github.com/slippyex/ym2149-rs/tree/main/examples
-
-`tools/ym2149_regs.py` turns a YM2–YM6 file into the compact stream: each
-frame lists changed registers as `(register, value)` pairs (2 bytes each),
-ended by `$FF`; `$FE` ends the tune. The first write to `$8050`/`$8051` from
-the processor stops the hardware player.
-
-The card's `ym2149.bin` is the 6502 version: `ym2149.s` reads the same format
-from its own `ym2149_data.bin` (5,300 frames = 106 s, 31,630 bytes) and delays
-about 252,000 CPU cycles per frame (12.6 MHz / 50 = 252,000). It is linked at
-`$0280` so the monitor's line buffer at `$0200`–`$027F` is untouched; the
-player returns to the monitor after 106 seconds.
+The card's `CHIPTUNE.BIN` combines the player and that data. The 6502 writes
+each frame to `$8050`/`$8051`, then delays about 252,000 CPU cycles
+(12.6 MHz / 50 = 252,000). It all fits between `$0300` and the FAT32 sector
+buffer at `$7E00`. After about 100 seconds, the program mutes the YM2149 and
+returns to the monitor.
 
 ## Sound over HDMI
 
@@ -191,61 +184,38 @@ The fixed InfoFrame bytes were computed and checked in the test bench. The
 AVI body is `82 02 0D BC 12 18 88 01 00 ...`; Audio InfoFrame is
 `84 01 0A 70 01 ...`; SPD is `83 01 19 16 ...`.
 
-## The square-wave tunes on the card
+## A beep on the card
 
-`sound.s` plays the opening of "Ode to Joy" — E4 E4 F4 G4 G4 F4 E4 D4 C4 C4
-D4 E4 E4 D4 D4 — on the square-wave device at `$8040`–`$8042`. It uses three
-bytes per note: increment low, increment high, and the number of delay sweeps.
-Each sweep is a pair of 256-count loops, about 26 ms at 12.6 MHz. It plays
-fifteen notes at volume 64, then writes 0 to the volume and returns to the
-monitor. (The optional Ode to Joy in `sound.v` can still play at reset when
-`AUTO_TUNE` is 1, but the board's computer sets it to 0 because the YM2149 is
-now the startup tune.)
-
-`sound.cfg` links `sound.s` at `$0300`, while `ym2149.cfg` links `ym2149.s`
-at `$0280`. The card image built by `make image` holds the BASIC, `tessel.bin`,
-`sound.bin` and `ym2149.bin`:
-
-```
-basic.bin: 8491 bytes, header at $000C
-tessel.bin: 22037 bytes, header at $2144
-sound.bin: 118 bytes, header at $7767
-ym2149.bin: 31746 bytes, header at $77EA
-build/fs.img: 62464 bytes, 122 sectors
-```
+`beep.s` sets the phase increment for 440 Hz and raises the volume. After a
+short delay it writes 0 to the volume and returns to the monitor. It shows
+how to drive the square-wave device directly from a 6502 program.
 
 ## Test benches
 
-`make test` now runs twenty-two test benches and the two filesystem tools'
-tests. The new ones are:
+`make test` runs the computer and FAT32 monitor tests as well as the sound
+and HDMI tests:
 
 - `sound_tb`: registers, read-back, the tick period (shortened to 8 clocks
   for simulation), the phase accumulator and square wave, and silence.
-- `auto_tune_tb`: the optional square-wave tune in `sound.v`.
-- `ym2149_tb`: YM2149 register read/write through `$8050`/`$8051`, a measured
-  440 Hz half-period of 28,626 pixel clocks in JT49, and the mixed audio
-  output going through both signs.
-- `ym_boot_tb`: the hardware startup player writes frame 0 and frame 3 of
-  `Great.ym` without the processor, and a processor write stops it.
-- `ym2149_card_tb`: loads `ym2149.bin` at `$0280` from a card model, runs it,
-  checks the first YM2149 frame, and sees JT49 start toggling.
-- `sound_card_tb`: loads `sound.bin` from a card model through the monitor,
-  runs it, checks E4's increment and volume, and hears both signs of the wave.
+- `ym2149_tb`: startup silence, register read/write through `$8050`/`$8051`,
+  a measured 440 Hz half-period of 28,626 pixel clocks in JT49, and the mixed
+  audio output going through both signs.
+- `ym2149_card_tb`: loads `CHIPTUNE.BIN` at `$0300` through bootmon65, checks
+  the first YM2149 frame, and sees JT49 start toggling.
+- `sound_card_tb`: loads `BEEP.BIN` at `$0300` through bootmon65, hears both
+  signs of the wave, and checks that the beep mutes and returns.
 - `hdmi_tb`: decodes two complete 640 × 480 frames from `hdmi.v`: all video
   pixels, control periods, preambles and guard bands; every packet of the
   2,100 slots; every BCH parity byte; General Control, AVI, Audio and SPD
   bytes; ACR N and CTS; and every recovered audio sample in order with its
   IEC 60958 parity and channel status.
 
-`make board` still fits the Tang Nano 20K: the build uses about 4,887 LUT4s,
-40 of the 46 BSRAM blocks (the extra four hold the startup tune) and runs at
-about 47.5 MHz, above the 25.2 MHz pixel clock.
+`make board` fits the Tang Nano 20K: the build uses 36 of its 46 BSRAM blocks
+and meets timing for the 25.2 MHz pixel clock.
 
 ## Where we are
 
 The computer has a voice now, and no wire was added to the board. The square
-wave is still there for beeps, and the JT49 YM2149 gives it three tone
-channels, noise and envelopes; its startup tune lives in `board.fs` and the
-card holds the longer 106-second example and the small square-wave tune. The
-next steps might be more ym2149-rs examples, or sample playback through the
-same HDMI audio path.
+wave is there for beeps, and the JT49 YM2149 gives it three tone channels,
+noise and envelopes. The SD card holds an example for each device; the
+bitstream holds neither tune.

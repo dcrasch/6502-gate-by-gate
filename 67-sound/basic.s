@@ -3,11 +3,11 @@
 ; The BASIC is chapter 23's, which is Microsoft's BASIC of 1978 as Michael
 ; Steil and others rebuilt it for ca65 (mist64/msbasic). Chapter 23 links it
 ; at $D000 and puts it in the ROM, where the monitor starts it with D000R.
-; This copy is linked at $0300 instead, so that LOAD can bring it from the
-; card into the RAM:
+; This copy is linked at $0300 instead. It is the first entry in the default
+; FAT32 card image, so bootmon65 loads and runs it with:
 ;
-;       LOAD 0300 /basic.bin
-;       0300R
+;       l 01 0300
+;       g 0300
 ;
 ; Only one line of the program is different from chapter 23's: RAMSTART2,
 ; below. The BASIC cannot use a program's room that is inside its own code,
@@ -17,7 +17,7 @@
 ;
 ; The BASIC is not ours. It takes in mist64's msbasic.s, whose files are in
 ; chapter 23's build/msbasic (make there fetches them); we change none of
-; them. The linker puts this file at $0300 (basic.cfg), and tools/mkfs.py
+; them. The linker puts this file at $0300 (basic.cfg), and make image
 ; puts the result on the card.
 
 ; Which BASIC: the choices of Microsoft's source of 1978 when it is set for
@@ -36,8 +36,8 @@ CONFIG_SCRTCH_ORDER     := 2    ; at the start, clear the program after BYTES FR
 
 ; Page zero: the BASIC takes $01 to $DD. $00 is the monitor's FAST, which S2
 ; counts up: the BASIC reads it to know when to stop (ISCNTC, below). Above
-; $DD, the keyboard and the console keep their own. The filesystem's bytes at
-; $0A to $2A are only used while LOAD runs, before the BASIC starts.
+; $DD, the keyboard and the console keep their own. The FAT32 work area is
+; only needed by the monitor while reading the card, before BASIC starts.
 ZP_START1       = $01           ; ten bytes of jumps that the BASIC sets up
 ZP_START3       = $0B           ; eleven bytes of flags
 ZP_START2       = $16           ; six bytes, then the line typed, from $1C

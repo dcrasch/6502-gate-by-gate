@@ -41,6 +41,7 @@ module mac (
     parameter LIMIT = 64'd4_000_000_000; // how long it waits for an answer: 4 s
     parameter QUIET = 1_000_000;        // the silence that will do after some lines: 1 ms
     parameter BLIND = 0;                // 1: after every line, silence is enough
+    parameter [7:0] PROMPT = "*";       // bootmon65 uses '.', older monitors use '*'
 
     reg [7:0] text  [0:8191];       // what it types
     integer   length  = 0;
@@ -98,7 +99,7 @@ module mac (
                 heard[count] = byte_heard;
                 count = count + 1;
                 heard_when = $time;
-                if (byte_heard == "*") prompts = prompts + 1;
+                if (byte_heard == PROMPT) prompts = prompts + 1;
             end
         end
     end
@@ -123,7 +124,7 @@ module mac (
 
     // Is the computer ready for a new line? The last bytes heard say so.
     function ready(input integer n);
-        ready = (n >= 2 && heard[n - 2] == 10 && heard[n - 1] == "*");
+        ready = (n >= 2 && heard[n - 2] == 10 && heard[n - 1] == PROMPT);
     endfunction
 
     // Waiting until more than a number of bytes have come, and, if asked,

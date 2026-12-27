@@ -5,8 +5,7 @@
 // say who wrote it, and a Return at each question, which takes the memory it
 // finds and the width of our screen. Then it asks the BASIC for 2+2.
 //
-// build/fs.hex is made from build/fs.img, which tools/mkfs.py builds from
-// build/basic.bin and chapter 65's tessel.bin.
+// build/fs.img is a FAT32 volume containing BASIC and chapter 65's tessel.bin.
 `timescale 1ns/1ns
 module basic_tb;
     reg         clk   = 0;
@@ -66,7 +65,7 @@ module basic_tb;
         .sd_dat3        (sd_dat3)
     );
 
-    sdcard_model #(.FILE("fs.hex")) card (
+    sdcard_model #(.BINARY_FILE("fs.img")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -74,8 +73,8 @@ module basic_tb;
         .sd_dat0    (sd_dat0)
     );
 
-    // BLIND: the BASIC's questions end in "? ", not in the monitor's "*".
-    mac #(.FILE("basic.txt"), .BLIND(1), .QUIET(50_000_000)) the_mac (
+    // BLIND: the BASIC's questions end in "? ", not in the monitor's ".".
+    mac #(.FILE("basic.txt"), .PROMPT("."), .BLIND(1), .QUIET(50_000_000)) the_mac (
         .go   (go),
         .tx   (tx),
         .rx   (rx),
@@ -115,8 +114,8 @@ module basic_tb;
         wait (done);
         #(1_000_000);
 
-        j = heard_text({"LOAD 0300 /basic.bin", 8'd13, 8'd10, "LOADED 212B", 8'd13, 8'd10}, 35);
-        $display("the card holds /basic.bin, and LOAD says LOADED 212B: %0s", j ? "yes" : "NO");
+        j = heard_text({"l 01 0300", 8'd13, 8'd10, "LOADED 212B", 8'd13, 8'd10}, 24);
+        $display("the first card file is BASIC, and the monitor says LOADED 212B: %0s", j ? "yes" : "NO");
         if (!j) errors = errors + 1;
 
         j = heard_text("MEMORY SIZE? ", 13);
@@ -148,13 +147,13 @@ module basic_tb;
                 else if (the_mac.heard[j] == 10) $write("<LF>");
                 else $write("%c", the_mac.heard[j]);
             $write("\n");
+            $fatal(1, "BASIC test failed");
         end
         $finish;
     end
 
     initial begin
         #8_000_000_000;
-        $display("FAIL: basic, still running after 8 seconds of simulation");
-        $finish;
+        $fatal(1, "basic still running after 8 seconds of simulation");
     end
 endmodule

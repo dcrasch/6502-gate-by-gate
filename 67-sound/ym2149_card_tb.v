@@ -1,8 +1,7 @@
-// Chapter 67, test bench for the YM2149 example on the card: ym2149.bin is
-// loaded at $0280 by the monitor and run. It must take over from the square
-// sound, select YM2149 register 0 and write the first frame of the
-// ym2149-rs example (register 0 = $77, register 1 = $07, ...), and the JT49
-// output must start toggling.
+// Chapter 67: load CHIPTUNE.BIN (directory index 02) from the FAT test image
+// and run it at $0300. The player first clears R0-R13, then writes the first
+// frame of Great.ym. Check that the chip is silent before its first channel
+// volume arrives and that the JT49 output starts afterwards.
 `timescale 1ns/1ns
 module ym2149_card_tb;
     reg         clk = 0;
@@ -60,7 +59,7 @@ module ym2149_card_tb;
         .sound_tick     ()
     );
 
-    sdcard_model #(.FILE("ym2149.hex")) card (
+    sdcard_model #(.BINARY_FILE("sound-test.img")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -68,7 +67,7 @@ module ym2149_card_tb;
         .sd_dat0    (sd_dat0)
     );
 
-    mac #(.FILE("ym2149.txt")) the_mac (
+    mac #(.FILE("chiptune.txt"), .PROMPT(".")) the_mac (
         .go   (go),
         .tx   (tx),
         .rx   (rx),
@@ -84,11 +83,16 @@ module ym2149_card_tb;
         for (n = 0; n < 1024; n = n + 1) dut.the_colors.cells[n] = 8'h00;
     end
 
-    // First frame of Great.ym: changed registers only.
+    // First frame of Great.ym: changed registers only. The fourteen zero
+    // writes before it are the player's deterministic startup clear.
     reg [3:0] exp_reg [0:8];
     reg [7:0] exp_val [0:8];
     integer errors = 0;
+    integer clear_writes = 0;
     integer writes_seen = 0;
+    reg startup_done = 0;
+    reg frame0_done = 0;
+    reg playback_started = 0;
     reg [3:0] selected = 0;
     initial begin
         exp_reg[0]=4'd0;  exp_val[0]=8'h77;
@@ -102,24 +106,45 @@ module ym2149_card_tb;
         exp_reg[8]=4'd13; exp_val[8]=8'h0A;
     end
 
-    reg frame0_done = 0;
     always @(negedge clk) begin
         if (step && write) begin
             if (address == 16'h8050)
                 selected = data_out[3:0];
             if (address == 16'h8051) begin
-                if (writes_seen < 9) begin
-                    if (selected !== exp_reg[writes_seen] ||
-                        data_out !== exp_val[writes_seen]) begin
-                        $display("wrong frame 0 write %0d: R%0d=%02h, expected R%0d=%02h",
-                                 writes_seen, selected, data_out,
-                                 exp_reg[writes_seen], exp_val[writes_seen]);
+                if (!startup_done) begin
+                    if (selected !== clear_writes[3:0] || data_out !== 0) begin
+                        $display("wrong startup clear %0d: R%0d=%02h", clear_writes, selected, data_out);
                         errors = errors + 1;
                     end
+                    clear_writes = clear_writes + 1;
+                    if (clear_writes == 14) startup_done = 1;
+                end else begin
+                    if (writes_seen < 9) begin
+                        if (selected !== exp_reg[writes_seen] ||
+                            data_out !== exp_val[writes_seen]) begin
+                            $display("wrong frame 0 write %0d: R%0d=%02h, expected R%0d=%02h",
+                                     writes_seen, selected, data_out,
+                                     exp_reg[writes_seen], exp_val[writes_seen]);
+                            errors = errors + 1;
+                        end
+                    end
+                    writes_seen = writes_seen + 1;
+                    if (writes_seen == 9) frame0_done = 1;
                 end
-                writes_seen = writes_seen + 1;
-                if (writes_seen == 9) frame0_done = 1;
+                if (selected >= 8 && selected <= 10 && data_out != 0)
+                    playback_started = 1;
             end
+        end
+    end
+
+    reg silence_error = 0;
+    always @(posedge clk) begin
+        if (dut.the_ym2149.ym_rst_n && !playback_started &&
+            dut.the_ym2149.ym_sound !== 0 && !silence_error) begin
+            $display("wrong: YM2149 output was %0d before the first channel volume",
+                     dut.the_ym2149.ym_sound);
+            silence_error = 1;
+            errors = errors + 1;
         end
     end
 
@@ -127,17 +152,9 @@ module ym2149_card_tb;
     initial begin
         wait (frame0_done);
         if (errors == 0)
-            $display("the first frame of Great.ym was written to the YM2149");
-        if (dut.the_ym2149.taken_over !== 1'b1) begin
-            $display("wrong: YM2149 did not take over from the square sound");
-            errors = errors + 1;
-        end
-        if (dut.the_sound.auto_active !== 1'b0) begin
-            $display("wrong: built-in tune was not stopped");
-            errors = errors + 1;
-        end
+            $display("startup clear and the first frame of Great.ym were written to the YM2149");
 
-        // The tone starts toggling after the chip has counted its period.
+        // The tone starts after the chip has counted its period.
         i = 0;
         while (dut.the_ym2149.ym_sound == 0 && i < 1_000_000) begin
             @(posedge clk);
@@ -151,17 +168,15 @@ module ym2149_card_tb;
         end
 
         if (errors == 0) begin
-            $display("PASS: YM2149 on the card, loaded at $0280, first frame written, JT49 toggling");
+            $display("PASS: chiptune, silent startup, first frame written, JT49 started at $0300");
             $finish;
         end else begin
-            $display("FAIL: YM2149 on the card, %0d error(s)", errors);
-            $fatal;
+            $fatal(1, "FAIL: chiptune on the card, %0d error(s)", errors);
         end
     end
 
     initial begin
-        #2_000_000_000;
-        $display("FAIL: YM2149 on the card, still waiting");
-        $fatal;
+        #4_000_000_000;
+        $fatal(1, "FAIL: chiptune on the card, still waiting");
     end
 endmodule

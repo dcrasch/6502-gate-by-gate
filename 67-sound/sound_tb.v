@@ -6,7 +6,7 @@ module sound_tb;
     localparam PERIOD = 8;
 
     reg        clk = 0;
-    reg        reset = 1;
+    reg        reset = 0;
     reg        step = 1;
     reg        write = 0;
     reg        inc_low_sel = 0;
@@ -17,10 +17,9 @@ module sound_tb;
     wire [15:0] sample;
     wire       tick;
 
-    sound #(.PERIOD(PERIOD), .AUTO_TUNE(0)) dut (
+    sound #(.PERIOD(PERIOD)) dut (
         .clk               (clk),
         .reset             (reset),
-        .taken_over        (1'b0),
         .step              (step),
         .inc_low_selected  (inc_low_sel),
         .inc_high_selected (inc_high_sel),
@@ -98,15 +97,12 @@ module sound_tb;
     reg signed [15:0] samples [0:7];
 
     initial begin
-        // While reset is held, the tick still runs and samples are zero.
-        repeat (3) @(posedge tick);
-        #1;
-        if (sample !== 16'd0) begin
-            $display("wrong: sample %h during reset", sample);
-            errors = errors + 1;
+        // Cold start without pressing reset: ticks carry only silence.
+        repeat (8) begin
+            @(posedge tick); #1;
+            if (sample !== 16'd0)
+                $fatal(1, "wrong: sample %h at power-on", sample);
         end
-        @(negedge clk);
-        reset = 0;
 
         write_low(8'h00);        // increment = $4000, 12 kHz
         write_high(8'h40);
@@ -176,6 +172,12 @@ module sound_tb;
         if (dut.inc_low !== 0 || dut.inc_high !== 0 || dut.volume !== 0) begin
             $display("wrong: reset did not clear the registers");
             errors = errors + 1;
+        end
+        // Even during reset, the sample tick keeps running.
+        repeat (3) begin
+            @(posedge tick); #1;
+            if (sample !== 16'd0)
+                $fatal(1, "wrong: sample %h during reset", sample);
         end
 
         if (errors == 0) begin

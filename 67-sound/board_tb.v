@@ -1,4 +1,4 @@
-// Chapter 66, test bench for board.v: what goes onto the board, pins and all.
+// Chapter 67, test bench for board.v: what goes onto the board, pins and all.
 // The PLL, the serializers and the pairs of pins are parts of the chip that
 // the simulator does not know. The test bench gives it four stand-ins, at the
 // end of this file, as in chapters 17 to 20. The rest is board.v as it is:
@@ -8,7 +8,7 @@
 // types and listens, and the six pins of the SD card socket, where a model of
 // a card answers (sdcard_model.v).
 //
-// The Mac types build/board.txt: it loads /prog.bin from the card and runs it.
+// The Mac types build/board.txt: it loads the first FAT32 file and runs it.
 // The program writes $2A at $8000, so the LEDs show it. The test bench checks
 // the text on pin 69, the LEDs, that no step is late, and that S1 starts the
 // monitor again and sends the title again.
@@ -40,7 +40,7 @@ module board_tb;
     wire done;
     wire mac_rx;
 
-    mac #(.FILE("board.txt")) the_mac (
+    mac #(.FILE("board.txt"), .PROMPT(".")) the_mac (
         .go   (go),
         .tx   (uart_tx),
         .rx   (mac_rx),
@@ -72,7 +72,7 @@ module board_tb;
     defparam dut.our_computer.SD_CLK_DIV = 3'd0;
     defparam dut.our_computer.SD_SIMULATE = 1;
 
-    sdcard_model #(.FILE("card.hex")) card (
+    sdcard_model #(.BINARY_FILE("fat-test.img")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -149,9 +149,12 @@ module board_tb;
         $display("tick %8d: the title is on pin 69: %0s", ticks, j ? "yes" : "NO");
         if (!j) checks_wrong = checks_wrong + 1;
 
-        j = heard_text(0, {"LOAD 0300 /prog.bin", 8'd13, 8'd10, "LOADED 0006", 8'd13, 8'd10}, 34);
-        $display("the monitor loads /prog.bin from the card and says LOADED 0006: %0s", j ? "yes" : "NO");
-        if (!j) checks_wrong = checks_wrong + 1;
+        j = heard_text(0, {"l 01 0300", 8'd13, 8'd10}, 11);
+        $display("the load command was echoed: %0s", j ? "yes" : "NO");
+        if (!j || dut.our_computer.the_ram.cells[16'h0300] !== 8'hA9 ||
+            dut.our_computer.the_ram.cells[16'h0301] !== 8'h2A ||
+            dut.our_computer.the_ram.cells[16'h0305] !== 8'h00)
+            checks_wrong = checks_wrong + 1;
 
         $display("the LEDs show %b on their pins ($2A, upside down)", led);
         if (led !== ~6'h2A) checks_wrong = checks_wrong + 1;

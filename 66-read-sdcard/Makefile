@@ -1,10 +1,6 @@
-# Chapter 66: reading the SD card. The circuit is the one from chapter 23, with
-# its keyboard and its monitor's console, and four addresses more: $8030 to
-# $8033, where the SD card reader of sdcard.v sits. The program of the board,
-# sdcard.s, is the chapter 23 monitor with two commands more, LOAD, which reads
-# a file from Lee Davison's filesystem on the card into the RAM, and DIR (also
-# LS), which lists a directory. tools/mkfs.py makes a card image from host
-# files, and tools/lsfs.py lists one.
+# Chapter 66: bootmon65 on the 6502, with the existing keyboard, console and
+# FPGA SD reader. FAT32 card images require dosfstools and mtools. The legacy
+# tools/mkfs.py and tools/lsfs.py are retained for older, non-FAT images.
 #   make program         assemble sdcard.s: build/sdcard.bin, build/sdcard.lst, rom.hex
 #   make listing         show the listing of the assembler
 #   make test            run the test benches (and the filesystem tools' own tests)
@@ -12,8 +8,9 @@
 #                        frame, modes, arithmetic, branches, stack, interrupts, ports, board
 #                        (frame also writes the picture: build/frame.bmp)
 #   make test-mkfs       test tools/mkfs.py, the card image builder
-#   make test-lsfs       test tools/lsfs.py, the card image lister
-#   make test-tessel     load the 22,037-byte tessel.bin from chapter 65
+#   make test-lsfs       test tools/lsfs.py, the legacy card image lister
+#   make test-fat32      run FAT32 edge-case tests (requires py65)
+#   make test-tessel     load tessel.bin from chapter 65
 #   make test-basic      load and run the BASIC from the card (build chapter 23 first)
 #   make basic           link chapter 23's BASIC for the RAM at $0300
 #   make image           build the card with the BASIC and tessel.bin
@@ -63,7 +60,7 @@ $(BUILD)/%.bin: $(BUILD)/%.o memory.cfg
 
 # sdcard.s takes in the font, the console and the serial link: when one of
 # them changes, it is assembled again.
-$(BUILD)/sdcard.o: font.s console.s serial.s keyboard.s typing.s layout-us.s filesys.s
+$(BUILD)/sdcard.o: font.s console.s serial.s keyboard.s typing.s layout-us.s bootmon65/monitor.s bootmon65/fat32.s bootmon65/fat32_commands.s
 
 # Verilog reads its memories from text files: one byte on each line.
 rom.hex: $(BUILD)/sdcard.bin
@@ -102,37 +99,55 @@ $(BUILD)/palette.hex: palette.hex
 	mkdir -p $(BUILD)
 	cp palette.hex $(BUILD)
 
-# Chapter 66: the card for the test benches, and the lines the Mac types.
-# /prog.bin writes $2A on the LEDs and returns: A9 2A (LDA #$2A), 8D 00 80
-# (STA $8000), 60 (RTS).
-$(BUILD)/prog.bin: Makefile
+# Real FAT32 test volumes, both unpartitioned and behind an MBR at LBA 2048.
+# The first file spans multiple clusters and contains a small LED program.
+$(BUILD)/fat-test.img: tools/make_fat_fixture.py
 	mkdir -p $(BUILD)
-	python3 -c 'open("$(BUILD)/prog.bin", "wb").write(bytes((0xA9, 0x2A, 0x8D, 0x00, 0x80, 0x60)))'
+	python3 $< $@ $(BUILD)/fat-prog.bin
 
-$(BUILD)/card.hex: $(BUILD)/prog.bin tools/mkfs.py
-	python3 tools/mkfs.py $(BUILD)/card.img $(BUILD)/prog.bin --hex $@
+$(BUILD)/fat-prog.bin: $(BUILD)/fat-test.img
+	@test -f $@ || python3 tools/make_fat_fixture.py $(BUILD)/fat-test.img $@
 
-$(BUILD)/session.txt: Makefile
+$(BUILD)/fat-mbr.img: tools/make_fat_fixture.py
 	mkdir -p $(BUILD)
-	printf 'LOAD 0300 /prog.bin\nload 0300 /prog.bin\nLOAD 0300\nLOAD 0300 /PROG.BIN\nLOAD 0300 /missing.bin\nLOAD 0300 /\nDIR\nLS /\nDIR /prog.bin\nDIR /missing\nDIR x\n0300R\n' > $@
+	python3 $< --mbr $@ $(BUILD)/fat-prog-mbr.bin
+
+$(BUILD)/bootmon.txt: Makefile
+	mkdir -p $(BUILD)
+	printf 'l\nl 01 0300\nm 0300 0305\nl 02 0300\nl 04 0300\nl 03 0300\ng 0300\n: 0A00 55 AA\nm 0A00 0A01\nc 0A00 0A01 FF\nm 0A00 0A01\nr\n' > $@
 
 $(BUILD)/board.txt: Makefile
 	mkdir -p $(BUILD)
-	printf 'LOAD 0300 /prog.bin\n0300R\n' > $@
+	printf 'l 01 0300\ng 0300\n' > $@
 
-test-computer test-board: $(BUILD)/card.hex $(BUILD)/session.txt $(BUILD)/board.txt
+$(BUILD)/bootmon_tb.vvp: mac.v
 
-# Chapter 66: the real program from chapter 65, 22,037 bytes at $0300.
+$(BUILD)/bootmon_mbr_tb.vvp: bootmon_tb.v $(BLOCKS) $(NAMES) $(SD) $(CARD) mac.v
+	mkdir -p $(BUILD)
+	iverilog -g2012 -s bootmon_tb -Pbootmon_tb.IMAGE='"fat-mbr.img"' -o $@ $(filter %.v %.sv,$^)
+
+test-computer: $(BUILD)/bootmon_tb.vvp $(BUILD)/bootmon_mbr_tb.vvp $(BUILD)/bootmon.txt $(BUILD)/fat-test.img $(BUILD)/fat-prog.bin $(BUILD)/fat-mbr.img $(BUILD)/rom.hex
+	cd $(BUILD) && vvp bootmon_tb.vvp
+	cd $(BUILD) && vvp bootmon_mbr_tb.vvp
+
+test-board: $(BUILD)/fat-test.img $(BUILD)/board.txt
+
+# Chapter 66: the real program from chapter 65, linked at $0300.
 TESSEL = ../65-write-and-run-c-code/build/tessel.bin
 
-$(BUILD)/tessel.hex: $(TESSEL) tools/mkfs.py
-	python3 tools/mkfs.py $(BUILD)/tessel.img $(TESSEL) --hex $@
+$(BUILD)/tessel.img: $(TESSEL) Makefile
+	mkdir -p $(BUILD)
+	truncate -s 0 $@
+	truncate -s 40M $@
+	mkfs.fat -F 32 -s 1 $@
+	mcopy -i $@ $(TESSEL) ::TESSEL.BIN
+	cp $(TESSEL) $(BUILD)/tessel-source.bin
 
 $(BUILD)/tessel.txt: Makefile
 	mkdir -p $(BUILD)
-	printf 'LOAD 0300 /tessel.bin\n' > $@
+	printf 'l 01 0300\n' > $@
 
-test-tessel: $(BUILD)/tessel_tb.vvp $(BUILD)/tessel.hex $(BUILD)/tessel.txt $(BUILD)/rom.hex
+test-tessel: $(BUILD)/tessel_tb.vvp $(BUILD)/tessel.img $(BUILD)/tessel.txt $(BUILD)/rom.hex
 	cd $(BUILD) && vvp tessel_tb.vvp
 
 # Chapter 66: chapter 23's BASIC, linked for the RAM at $0300 (basic.cfg) so
@@ -150,11 +165,13 @@ $(BUILD)/basic.bin: $(BUILD)/basic.o basic.cfg
 # The card with both programs: the BASIC and chapter 65's tessel.bin.
 FSFILES = $(BUILD)/basic.bin $(TESSEL)
 
-$(BUILD)/fs.img: $(FSFILES) tools/mkfs.py
-	python3 tools/mkfs.py $@ $(FSFILES)
-
-$(BUILD)/fs.hex: $(BUILD)/fs.img $(FSFILES) tools/mkfs.py
-	python3 tools/mkfs.py $(BUILD)/fs.img $(FSFILES) --hex $@
+$(BUILD)/fs.img: $(FSFILES) Makefile
+	mkdir -p $(BUILD)
+	truncate -s 0 $@
+	truncate -s 40M $@
+	mkfs.fat -F 32 -s 1 $@
+	mcopy -i $@ $(BUILD)/basic.bin ::BASIC.BIN
+	mcopy -i $@ $(TESSEL) ::TESSEL.BIN
 
 # Two short names: make basic, the BASIC alone; make image, the card with it
 # and chapter 65's tessel.bin.
@@ -163,9 +180,9 @@ image: $(BUILD)/fs.img
 
 $(BUILD)/basic.txt: Makefile
 	mkdir -p $(BUILD)
-	printf 'LOAD 0300 /basic.bin\n0300R\nA\n\n\nPRINT 2+2\n' > $@
+	printf 'l 01 0300\ng 0300\nA\n\n\nPRINT 2+2\n' > $@
 
-test-basic: $(BUILD)/basic_tb.vvp $(BUILD)/fs.hex $(BUILD)/basic.txt $(BUILD)/rom.hex
+test-basic: $(BUILD)/basic_tb.vvp $(BUILD)/fs.img $(BUILD)/basic.txt $(BUILD)/rom.hex
 	cd $(BUILD) && vvp basic_tb.vvp
 
 # The test benches that listen to a Mac need it, and the files it reads.
@@ -176,6 +193,10 @@ test-mkfs: tools/test_mkfs.py tools/mkfs.py
 
 test-lsfs: tools/test_lsfs.py tools/lsfs.py tools/mkfs.py
 	python3 tools/test_lsfs.py
+
+test-fat32: tools/test_fat32.py bootmon65/fat32.s tools/make_fat_fixture.py
+	python3 -c 'import py65'
+	python3 tools/test_fat32.py
 
 # Six more run programs of their own, modes.s, arithmetic.s, branches.s,
 # stack.s, interrupts.s and ports.s. Nothing else needs those programs, so
@@ -241,5 +262,5 @@ keep-%: $(BUILD)/%.fs
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: test test-mkfs test-tessel test-basic basic image board program listing clean
+.PHONY: test test-mkfs test-lsfs test-fat32 test-tessel test-basic basic image board program listing clean
 .PRECIOUS: $(BUILD)/%_tb.vvp $(BUILD)/%.json $(BUILD)/%_pnr.json $(BUILD)/%.o $(BUILD)/%.bin

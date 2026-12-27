@@ -1,12 +1,10 @@
 // Chapter 66, test bench for the real program: the card holds tessel.bin,
-// 22,037 bytes of 6502 machine code from chapter 65, linked at $0300. The Mac
+// 6502 machine code from chapter 65, linked at $0300. The Mac
 // types the one line that loads it, and the test bench compares every byte in
 // the RAM with the file.
 //
-// build/tessel.hex is made from ../65-write-and-run-c-code/build/tessel.bin by
-// tools/mkfs.py; the file's payload begins at offset 20: the root header is
-// four bytes, its one pointer two, the file's header four, and its name
-// "tessel.bin" ten bytes and a 0.
+// build/tessel.img is a FAT32 volume; tessel-source.bin is the original file
+// used for the byte-for-byte comparison.
 `timescale 1ns/1ns
 module tessel_tb;
     reg         clk   = 0;
@@ -20,9 +18,6 @@ module tessel_tb;
     wire        tx;
     reg         go    = 1;
     wire        done;
-
-    localparam LENGTH = 22037;
-    localparam BASE   = 20;
 
     timer #(.PERIOD(2)) step_timer (
         .clk   (clk),
@@ -65,7 +60,7 @@ module tessel_tb;
         .sd_dat3        (sd_dat3)
     );
 
-    sdcard_model #(.FILE("tessel.hex")) card (
+    sdcard_model #(.BINARY_FILE("tessel.img")) card (
         .sdclk      (sd_clk),
         .sdcmd_in   (sd_cmd),
         .sdcmd_drive(sdcmd_drive),
@@ -73,7 +68,7 @@ module tessel_tb;
         .sd_dat0    (sd_dat0)
     );
 
-    mac #(.FILE("tessel.txt")) the_mac (
+    mac #(.FILE("tessel.txt"), .PROMPT(".")) the_mac (
         .go   (go),
         .tx   (tx),
         .rx   (rx),
@@ -106,37 +101,46 @@ module tessel_tb;
     endfunction
 
     integer i;
+    integer source, expected;
     integer errors = 0;
 
     initial begin
         wait (done);
         #(1_000_000);
 
-        if (!heard_text({"LOAD 0300 /tessel.bin", 8'd13, 8'd10, "LOADED 5615", 8'd13, 8'd10}, 36)) begin
-            $display("FAIL: tessel, the monitor did not say LOADED 5615");
+        if (!heard_text({"l 01 0300", 8'd13, 8'd10}, 11) || the_mac.late || the_mac.broken) begin
+            $display("FAIL: tessel, load command did not complete");
             errors = errors + 1;
         end
 
-        for (i = 0; i < LENGTH; i = i + 1)
-            if (dut.the_ram.cells[16'h0300 + i] !== card.card[BASE + i]) begin
+        source = $fopen("tessel-source.bin", "rb");
+        if (!source) $fatal(1, "missing tessel-source.bin");
+        i = 0;
+        expected = $fgetc(source);
+        while (expected >= 0 && i < 16'h7B00) begin
+            if (dut.the_ram.cells[16'h0300 + i] !== expected[7:0]) begin
                 if (errors < 10)
                     $display("FAIL: byte %0d is %02X, not %02X",
-                             i, dut.the_ram.cells[16'h0300 + i], card.card[BASE + i]);
+                             i, dut.the_ram.cells[16'h0300 + i], expected[7:0]);
                 errors = errors + 1;
             end
+            i = i + 1;
+            expected = $fgetc(source);
+        end
+        if (i == 0 || expected >= 0) errors = errors + 1;
+        $fclose(source);
 
         $display("%0d bytes typed by the Mac, %0d answers late, %0d bytes compared",
-                 the_mac.count, the_mac.late, LENGTH);
+                 the_mac.count, the_mac.late, i);
         if (errors == 0)
-            $display("PASS: tessel, all %0d bytes of /tessel.bin are at $0300", LENGTH);
+            $display("PASS: tessel, all %0d bytes of tessel.bin are at $0300", i);
         else
-            $display("FAIL: tessel, %0d check(s) wrong", errors);
+            $fatal(1, "tessel, %0d check(s) wrong", errors);
         $finish;
     end
 
     initial begin
         #4_000_000_000;
-        $display("FAIL: tessel, still loading after 4 seconds of simulation");
-        $finish;
+        $fatal(1, "tessel still loading after 4 seconds of simulation");
     end
 endmodule

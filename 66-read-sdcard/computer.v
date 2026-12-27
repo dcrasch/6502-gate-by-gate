@@ -1,6 +1,6 @@
 // Chapter 66: the computer from chapter 23, with an SD card reader. The board
 // has a socket for a microSD card, and the reader below talks to it; this file
-// gives the processor four more addresses, $8030 to $8033, and passes the
+// gives the processor seven more addresses, $8030 to $8036, and passes the
 // card's pins through. The rest is chapter 23's.
 //
 // Chapter 21: the computer from chapter 19, with a keyboard. A USB keyboard
@@ -23,7 +23,8 @@
 //                 bit 6 at 1, the card is being read; bits 1 and 0, the kind
 //                 of card
 //   $8032         the SD card: write, start reading the selected sector
-//   $8033         the SD card: write, select a sector for the next read
+//   $8033-$8036   the SD card: write, the four bytes of the selected sector,
+//                 low byte at $8033
 //   $9C00-$9FFF   the colors: 1,024 bytes. The display shows the first
 //                 1,000, one for each cell of 8 x 8 pixels
 //   $A000-$BFFF   the bitmap: 8,192 bytes. The display shows the first
@@ -94,7 +95,7 @@ module computer #(
     wire sd_data_selected;
     wire sd_status_selected;
     wire sd_start_selected;
-    wire sd_sector_selected;
+    wire [3:0] sd_sector_selected;
     assign ram_selected    = (address[15] == 1'b0);          // $0000-$7FFF
     assign rom_selected    = (address[15:14] == 2'b11);      // $C000-$FFFF
     assign leds_selected   = (address == 16'h8000);          // one address, all sixteen bits
@@ -107,7 +108,10 @@ module computer #(
     assign sd_data_selected   = (address == 16'h8030);       // chapter 66
     assign sd_status_selected = (address == 16'h8031);
     assign sd_start_selected  = (address == 16'h8032);
-    assign sd_sector_selected = (address == 16'h8033);
+    assign sd_sector_selected[0] = (address == 16'h8033);
+    assign sd_sector_selected[1] = (address == 16'h8034);
+    assign sd_sector_selected[2] = (address == 16'h8035);
+    assign sd_sector_selected[3] = (address == 16'h8036);
 
     // All four memories see the low bits of every address, and all four
     // answer. They do not know whether they were meant.
@@ -230,10 +234,10 @@ module computer #(
     );
 
     // Chapter 66: the SD card. The reader brings the card up on its own as
-    // soon as the reset lets go, and waits, holding the first sector of the
-    // card in a buffer of its own. Reading $8030 takes the next byte of that
-    // buffer; writing $8032 asks for the sector again. The three ports act at
-    // the step that ends the cycle, as the keyboard's and the link's do.
+    // soon as reset lets go, and waits for a request. Writing $8032 fetches
+    // the selected sector into a buffer; reading $8030 takes its next byte.
+    // The ports act at the step that ends the cycle, as the keyboard's and
+    // the link's do.
     wire [7:0] sd_data;
 
     sdcard #(.CLK_DIV(SD_CLK_DIV), .SIMULATE(SD_SIMULATE)) the_sdcard (

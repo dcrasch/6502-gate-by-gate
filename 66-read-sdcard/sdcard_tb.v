@@ -1,8 +1,7 @@
 // Chapter 66, test bench for the SD card: sdcard.v and its model of a card.
-// It selects a sector at $8033, starts the reading of it at $8032, waits for
-// the card to come up and for the sector to arrive, and then reads all 512
-// bytes and checks them. Without a file of its own the model holds 0, 1, 2 ...
-// 255, then again, through all 128 sectors: byte n of the card holds n.
+// It selects sectors at $8033-$8036 and requests each one at $8032. It
+// checks the CMD17 address and all 512 bytes, including for sectors with
+// the same low byte and different high bytes.
 `timescale 1ns/1ns
 module sdcard_tb;
     reg clk = 0;
@@ -14,7 +13,7 @@ module sdcard_tb;
     reg       data_sel   = 0;
     reg       status_sel = 0;
     reg       start_sel  = 0;
-    reg       sector_sel = 0;
+    reg [3:0] sector_sel = 0;
     reg       write      = 0;
     reg [7:0] data_out   = 0;
     wire [7:0] data_in;
@@ -73,15 +72,38 @@ module sdcard_tb;
         end
     endtask
 
-    // Writing $8033: choose the sector for the next read.
-    task choose_sector;
-        input [7:0] number;
+    integer errors = 0;
+
+    // The four selector ports are write-only and act at the end of a cycle.
+    task sector_access;
+        input [1:0] which;
+        input [7:0] byte_out;
+        input       do_write;
+        input       do_step;
         begin
             @(negedge clk);
-            sector_sel = 1'b1; write = 1'b1; data_out = number;
-            @(posedge clk);
+            sector_sel = 4'b0001 << which;
+            write = do_write;
+            step = do_step;
+            data_out = byte_out;
+            #1;
+            if (!do_write && data_in !== 8'h00) begin
+                $display("FAIL: selector port %0d returned %02x instead of zero", which, data_in);
+                errors = errors + 1;
+            end
             @(negedge clk);
-            sector_sel = 1'b0; write = 1'b0;
+            sector_sel = 4'b0000;
+            write = 1'b0;
+            step = 1'b1;
+        end
+    endtask
+
+    task choose_sector;
+        input [31:0] number;
+        integer i;
+        begin
+            for (i = 0; i < 4; i = i + 1)
+                sector_access(i[1:0], number[8*i +: 8], 1'b1, 1'b1);
         end
     endtask
 
@@ -96,45 +118,49 @@ module sdcard_tb;
         end
     endtask
 
-    integer errors = 0;
-
-    // A sector: choose it, start it, wait for it. Then read and check its 512
-    // bytes. The model's card holds n in byte n, so sector s begins at s*512.
+    // Request the currently selected sector. Check the address sent on the
+    // SD bus as well as every byte returned through the CPU's data port.
     task check_sector;
-        input [7:0] number;
+        input [31:0] number;
         integer     i;
         integer     polls;
         reg [7:0]   status;
         reg [7:0]   byte_read;
         reg [7:0]   expected;
         begin
-            choose_sector(number);
             start_read;
             polls = 0;
             read_reg(2'd1, status);
-            while (!status[7] && polls < 5000000) begin
+            if (status[7:6] !== 2'b01) begin
+                $display("FAIL: sector %08x did not enter busy state (status %02x)", number, status);
+                errors = errors + 1;
+            end
+            while (status[7] !== 1'b1 && polls < 100000) begin
                 polls = polls + 1;
                 read_reg(2'd1, status);
             end
-            $display("sector %0d: after %0d polls, the state is %b, the card type %0d",
-                     number, polls, status, status[1:0]);
-            if (!status[7]) begin
-                $display("FAIL: sdcard, sector %0d never arrived", number);
-                errors = errors + 1;
-            end else if (status[1:0] !== 2'd3) begin
-                $display("FAIL: sdcard, the card type is %0d, not 3 (SDHCv2)",
-                         status[1:0]);
+            if (status !== 8'h83) begin
+                $display("FAIL: sector %08x did not become ready as SDHCv2 (status %02x)", number, status);
                 errors = errors + 1;
             end else begin
+                if (card.sector_index !== number) begin
+                    $display("FAIL: CMD17 requested %08x instead of %08x", card.sector_index, number);
+                    errors = errors + 1;
+                end
                 for (i = 0; i < 512; i = i + 1) begin
                     read_reg(2'd0, byte_read);
-                    expected = (number * 512 + i) & 8'hFF;
+                    expected = (number >= 32'd128 && i < 4) ? number[8*i +: 8] : i[7:0];
                     if (byte_read !== expected) begin
                         if (errors < 6)
-                            $display("FAIL: sector %0d byte %0d is %02X, not %02X",
+                            $display("FAIL: sector %08x byte %0d is %02x, not %02x",
                                      number, i, byte_read, expected);
                         errors = errors + 1;
                     end
+                end
+                read_reg(2'd1, status);
+                if (status !== 8'h03) begin
+                    $display("FAIL: sector %08x still ready after 512 reads (status %02x)", number, status);
+                    errors = errors + 1;
                 end
             end
         end
@@ -144,23 +170,33 @@ module sdcard_tb;
         reset = 1'b1;
         #40 reset = 1'b0;
 
-        // The first sector, then one in the middle, then the last of the 64
-        // kilobytes. Reading the last takes the card to its end.
-        check_sector(8'd0);
-        check_sector(8'd1);
-        check_sector(8'd7);
-        check_sector(8'd127);
+        check_sector(32'd0);
+        sector_access(2'd0, 8'h07, 1'b1, 1'b1); // the old $8033-only API
+        check_sector(32'h00000007);
+        sector_access(2'd1, 8'h01, 1'b1, 1'b1);
+        check_sector(32'h00000107);
 
-        if (errors == 0)
-            $display("PASS: sdcard selected and read all 512 bytes of sectors 0, 1, 7 and 127");
-        else
-            $display("FAIL: sdcard, %0d check(s) wrong", errors);
+        choose_sector(32'h89ab0107);
+        sector_access(2'd3, 8'h00, 1'b1, 1'b0); // an unfinished write is ignored
+        sector_access(2'd2, 8'h00, 1'b0, 1'b1); // a read cannot change selection
+        check_sector(32'h89ab0107);
+        sector_access(2'd0, 8'hff, 1'b1, 1'b1); // $8033 leaves high bytes alone
+        check_sector(32'h89ab01ff);
+        choose_sector(32'hffffffff);
+        check_sector(32'hffffffff);
+
+        // Reset clears all four bytes without the CPU having to rewrite them.
+        reset = 1'b1;
+        #40 reset = 1'b0;
+        check_sector(32'd0);
+
+        if (errors != 0) $fatal(1, "sdcard, %0d check(s) wrong", errors);
+        $display("PASS: sdcard read every byte at low and high 32-bit sector addresses, including after reset");
         $finish;
     end
 
     initial begin
         #500000000;
-        $display("FAIL: sdcard, not finished");
-        $finish;
+        $fatal(1, "sdcard, not finished");
     end
 endmodule

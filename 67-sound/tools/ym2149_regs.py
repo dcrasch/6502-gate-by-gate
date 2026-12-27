@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Convert a YM2149 example file into the compact register stream used by
-ym2149.s.
+chiptune.s.
 
 The source is a YM2/YM3/YM4/YM5/YM6 file as found in the ym2149-rs examples
 (https://github.com/slippyex/ym2149-rs/tree/main/examples). LHA-compressed
@@ -106,8 +106,6 @@ def main():
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--frames", type=int, default=None,
                     help="number of frames (20ms each) to keep; default all")
-    ap.add_argument("--end-marker", action="store_true",
-                    help="append $FE for the hardware boot player")
     args = ap.parse_args()
 
     data = unpack(args.input, open(args.input, "rb").read())
@@ -116,8 +114,6 @@ def main():
     if args.frames is not None:
         count = min(count, args.frames)
     packed = encode_frames(frames, args.start, count)
-    if args.end_marker:
-        packed += b"\xFE"
     open(args.output, "wb").write(packed)
     print(f"{args.input}: {len(frames)} frames, keeping {count} "
           f"({count / 50:.2f} s), {len(packed)} bytes")

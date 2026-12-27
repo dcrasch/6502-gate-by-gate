@@ -29,7 +29,8 @@
 //                 bit 6 at 1, the card is being read; bits 1 and 0, the kind
 //                 of card
 //   $8032         the SD card: write, start reading the selected sector
-//   $8033         the SD card: write, select a sector for the next read
+//   $8033-$8036   the SD card: write, the four bytes of the selected sector,
+//                 low byte at $8033
 //   $8040         sound: write/read the low byte of the phase increment
 //   $8041         sound: write/read the high byte of the phase increment
 //   $8042         sound: write/read the volume (0 is silence)
@@ -48,10 +49,7 @@ module computer #(
     // test benches take CLK_DIV = 0 and SIMULATE = 1, so that a card comes up
     // in a moment of simulation instead of a moment of real time.
     parameter [2:0] SD_CLK_DIV = 3'd1,
-    parameter       SD_SIMULATE = 0,
-    // The YM2149 startup tune plays by default; tests that only want the
-    // square-wave sound device can turn it off.
-    parameter       YM_BOOT = 1
+    parameter       SD_SIMULATE = 0
 ) (
     input  wire        clk,
     input  wire        reset,       // 1: the processor starts again
@@ -111,7 +109,7 @@ module computer #(
     wire sd_data_selected;
     wire sd_status_selected;
     wire sd_start_selected;
-    wire sd_sector_selected;
+    wire [3:0] sd_sector_selected;
     wire sound_inc_low_selected;
     wire sound_inc_high_selected;
     wire sound_volume_selected;
@@ -129,7 +127,10 @@ module computer #(
     assign sd_data_selected   = (address == 16'h8030);       // chapter 66
     assign sd_status_selected = (address == 16'h8031);
     assign sd_start_selected  = (address == 16'h8032);
-    assign sd_sector_selected = (address == 16'h8033);
+    assign sd_sector_selected[0] = (address == 16'h8033);
+    assign sd_sector_selected[1] = (address == 16'h8034);
+    assign sd_sector_selected[2] = (address == 16'h8035);
+    assign sd_sector_selected[3] = (address == 16'h8036);
     assign sound_inc_low_selected  = (address == 16'h8040);
     assign sound_inc_high_selected = (address == 16'h8041);
     assign sound_volume_selected   = (address == 16'h8042);
@@ -257,10 +258,10 @@ module computer #(
     );
 
     // Chapter 66: the SD card. The reader brings the card up on its own as
-    // soon as the reset lets go, and waits, holding the first sector of the
-    // card in a buffer of its own. Reading $8030 takes the next byte of that
-    // buffer; writing $8032 asks for the sector again. The three ports act at
-    // the step that ends the cycle, as the keyboard's and the link's do.
+    // soon as reset lets go, and waits for a request. Writing $8032 fetches
+    // the selected sector into a buffer; reading $8030 takes its next byte.
+    // The ports act at the step that ends the cycle, as the keyboard's and
+    // the link's do.
     wire [7:0] sd_data;
 
     sdcard #(.CLK_DIV(SD_CLK_DIV), .SIMULATE(SD_SIMULATE)) the_sdcard (
@@ -290,12 +291,10 @@ module computer #(
     wire [15:0] square_sample;
     wire        square_tick;
     wire [7:0]  ym_data;
-    wire        ym_taken_over;
 
-    sound #(.AUTO_TUNE(0)) the_sound (
+    sound the_sound (
         .clk               (clk),
         .reset             (reset),
-        .taken_over        (ym_taken_over),
         .step              (step),
         .inc_low_selected  (sound_inc_low_selected),
         .inc_high_selected (sound_inc_high_selected),
@@ -309,7 +308,7 @@ module computer #(
 
     // Chapter 67: the YM2149 example. Its three tone channels, noise and
     // envelope are mixed with the square wave at 48 kHz for HDMI.
-    ym2149 #(.BOOT_ENABLE(YM_BOOT)) the_ym2149 (
+    ym2149 the_ym2149 (
         .clk             (clk),
         .reset           (reset),
         .step            (step),
@@ -321,8 +320,7 @@ module computer #(
         .square_sample   (square_sample),
         .square_tick     (square_tick),
         .audio_sample    (sound_sample),
-        .audio_tick      (sound_tick),
-        .taken_over      (ym_taken_over)
+        .audio_tick      (sound_tick)
     );
 
     // The processor gets the answer of the one it was talking to. The LEDs
