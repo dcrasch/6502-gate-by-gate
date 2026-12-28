@@ -55,6 +55,7 @@ nibble: cmp #10
         .include "bootmon65/monitor.s"
         .include "bootmon65/fat32.s"
         .include "bootmon65/fat32_commands.s"
+        .include "bootmon65/xmodem.s"
 
         .segment "VECTORS"
         .word bootmon::nmi

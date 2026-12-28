@@ -10,6 +10,7 @@
 #   make test-mkfs       test tools/mkfs.py, the card image builder
 #   make test-lsfs       test tools/lsfs.py, the legacy card image lister
 #   make test-fat32      run FAT32 edge-case tests (requires py65)
+#   make test-xmodem     test XMODEM transfers over the simulated UART
 #   make test-tessel     load tessel.bin from chapter 65
 #   make test-basic      load and run the BASIC from the card (build chapter 23 first)
 #   make basic           link chapter 23's BASIC for the RAM at $0300
@@ -40,7 +41,7 @@ CARD    = sdcard_model.v
 
 test: test-mkfs test-lsfs test-alu test-rom test-ram test-serial test-queue test-computer test-sdcard \
       test-frame test-modes test-arithmetic test-branches test-stack test-interrupts \
-      test-ports test-board
+      test-ports test-board test-xmodem
 
 board: %: $(BUILD)/%.fs
 
@@ -60,7 +61,7 @@ $(BUILD)/%.bin: $(BUILD)/%.o memory.cfg
 
 # sdcard.s takes in the font, the console and the serial link: when one of
 # them changes, it is assembled again.
-$(BUILD)/sdcard.o: font.s console.s serial.s keyboard.s typing.s layout-us.s bootmon65/monitor.s bootmon65/fat32.s bootmon65/fat32_commands.s
+$(BUILD)/sdcard.o: font.s console.s serial.s keyboard.s typing.s layout-us.s $(wildcard bootmon65/*.s)
 
 # Verilog reads its memories from text files: one byte on each line.
 rom.hex: $(BUILD)/sdcard.bin
@@ -88,7 +89,7 @@ test-%: $(BUILD)/%_tb.vvp
 
 # Some test benches read files: the one that fills the ROM, and the palette.
 # They run in $(BUILD), so they need a copy there, made again when it changes.
-test-rom test-computer test-frame test-board: $(BUILD)/rom.hex
+test-rom test-computer test-frame test-board test-xmodem: $(BUILD)/rom.hex
 test-frame test-board: $(BUILD)/palette.hex
 
 $(BUILD)/rom.hex: rom.hex

@@ -57,8 +57,10 @@ The board continues to read the microSD socket in native SD mode. The
 monitor accepts read-only FAT32 volumes, directly on the card or in a
 supported MBR partition. Old Lee Davison filesystem images are not compatible
 with this monitor. See chapter 66 for the monitor command reference and the
-SD registers at `$8030`–`$8036`. The ROM also shares chapter 66's ANSI US
-keyboard layout and its `KVM_COMPAT` setting in `../66-read-sdcard/typing.s`.
+SD registers at `$8030`–`$8036`. The shared monitor also supports [XMODEM
+upload and download](../66-read-sdcard/README.md#serial-file-transfers) without
+an SD card. The ROM uses the standard ANSI US USB HID keyboard layout in
+`layout-us.s`.
 
 ## The square-wave device
 

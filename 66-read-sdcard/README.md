@@ -45,17 +45,53 @@ Other commands (all numbers are hexadecimal):
 | `v [irq brk nmi mon]` | Show or edit monitor hooks |
 | `i [address]` | Show instruction bytes |
 | `e [0\|1]` | Read or set serial input echo |
+| `u start` | Upload a binary from the host into RAM over XMODEM |
+| `d start end` | Download an inclusive RAM range to the host over XMODEM |
 
 Escape cancels the input line; Backspace or Delete erases the preceding
 character. Left and Right move within the line, and Up and Down jump to its
 start and end; printable characters are inserted at the cursor. The layout is
-ANSI US. The KVM used with this board reports the punctuation sequence ``; ' ` , . /``
-one HID usage higher than standard, and reports the arrows as `$50`–`$53`
-instead of `$4F`–`$52`; `KVM_COMPAT = 1` in `typing.s` compensates for both.
-Set it to `0` for a directly connected standards-compliant keyboard.
+ANSI US.
 S1 resets the computer and S2 increments the `FAST` byte at `$00`. The font at `$C000`
 and the existing console/serial jump table at `$C2F8`–`$C307` remain available
 to programs from earlier chapters.
+
+## Serial file transfers
+
+Use a terminal with **128-byte XMODEM checksum** support, at 115200 baud,
+8 data bits, no parity, 1 stop bit, and no flow control. XMODEM-CRC and
+XMODEM-1K are not supported.
+
+- To upload, enter `u 0300`, then use the terminal's XMODEM **Send** action.
+  The monitor reports the number of received blocks in hexadecimal. For a
+  program linked at `$0300`, enter `g 0300` to run it.
+- To download, enter `d 0300 03FF`, then use the terminal's XMODEM **Receive**
+  action. The end address is inclusive.
+
+Both commands use RAM at `$0300`–`$7DFF` and leave the SD card alone. XMODEM
+transfers whole blocks: uploads store the sender's padding, and downloads pad
+with `$1A` rather than reading past the requested end. A failed upload can leave
+previously accepted blocks in RAM. If the host does not respond, the monitor
+returns to its prompt after about 30 seconds.
+
+### Upload from a Linux shell
+
+For example, to upload chapter 67's `chiptune.bin` from your home directory,
+use `sx` from the `lrzsz` package. Leave bootmon65 at its `.` prompt and close
+any serial terminal first so it doesn't consume the XMODEM replies. Replace
+`/dev/ttyUSB1` if your board uses a different serial device.
+
+```sh
+(
+  exec 3<>/dev/ttyUSB1
+  stty 115200 raw -echo cs8 -parenb -cstopb -crtscts -ixon -ixoff <&3
+  printf 'u 0300\r' >&3
+  sx -X "$HOME/chiptune.bin" <&3 >&3
+)
+```
+
+After the transfer succeeds, reopen the serial terminal and enter `g 0300`
+on the chapter 67 board to play the chiptune.
 
 ## Preparing a card
 

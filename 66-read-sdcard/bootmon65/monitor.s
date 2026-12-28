@@ -5,7 +5,7 @@
 ; Adapted from mon.s and handlers.s at
 ; https://github.com/tius/bootmon65/tree/4f1223acf25de8e666f47d49bc94ca1c10e7546c
 ; for the chapter's NMOS 6502. Keyboard, video and UART I/O are provided by
-; sdcard.s instead of the tiny65's VIA. No XMEM or optional XMODEM transfer.
+; sdcard.s instead of the tiny65's VIA. No XMEM.
 ; Reset enters the monitor immediately; the v command edits the four RAM
 ; hooks, not the hardware reset vector. S2 still counts in FAST by default.
 
@@ -770,8 +770,9 @@ print_space:
 command_handlers:
         .word cmd_e-1, cmd_r-1, cmd_v-1, cmd_g-1, cmd_m-1, cmd_colon-1
         .word cmd_c-1, cmd_i-1, cmd_l-1, cmd_help-1
+        .word ::xmodem_upload-1, ::xmodem_download-1
 command_letters:
-        .byte "ervgm:cil?"
+        .byte "ervgm:cil?ud"
 command_letters_end:
         .assert command_letters-command_handlers = 2*(command_letters_end-command_letters), error, "monitor dispatch table size"
 
@@ -798,7 +799,9 @@ help:   .byte "e [0|1]", 13, 10
         .byte ": addr dd ...", 13, 10
         .byte "c addr end [dd]", 13, 10
         .byte "i [addr]", 13, 10
-        .byte "l [index addr] (list/load SD)", 13, 10, 0
+        .byte "l [index addr] (list/load SD)", 13, 10
+        .byte "u addr (XMODEM upload)", 13, 10
+        .byte "d start end (XMODEM download)", 13, 10, 0
 
 ; Length by opcode for the implemented NMOS 6502 instruction set. Undefined
 ; bytes are single-byte NOPs in this CPU; BRK counts as one (see mon_brk).
